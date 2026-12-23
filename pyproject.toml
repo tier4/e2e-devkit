@@ -62,7 +62,7 @@ closed-loop = [
 ]
 # Policy transport only. Install the ACS runner and CARLA separately.
 carla = [
-    "carla-driver-interface @ git+https://github.com/xtk8532704/carla_driver_interface.git@347d8bb912829ce3b41471f834f02708bbd53e46",
+    "carla-driver-interface>=2.11.0,<3",
 ]
 # PyAV reads cameras stored as mp4; 17 is the first with a threaded scaler and the stream index.
 video = ["av>=17"]

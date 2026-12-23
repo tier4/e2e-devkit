@@ -143,14 +143,18 @@ wheels = [
 
 [[package]]
 name = "carla-driver-interface"
-version = "2.10.1"
-source = { git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=347d8bb912829ce3b41471f834f02708bbd53e46#347d8bb912829ce3b41471f834f02708bbd53e46" }
+version = "2.11.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "grpcio", marker = "sys_platform != 'emscripten' or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
     { name = "numpy" },
     { name = "pillow" },
     { name = "protobuf" },
     { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/7b/36/7a72daa33de169e192f37a31654cd92da15fc24c17feadcd8844b68e808d/carla_driver_interface-2.11.0.tar.gz", hash = "sha256:9e0667af61b0df469d180eedc7b19815394974072f5f718406371043b351f55c", size = 94642, upload-time = "2026-12-23T06:51:38.557Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/77/b6/204918fa2aede0911c37cd874938bd60a9b4e73d000f158eabfea4e1bd2e/carla_driver_interface-2.11.0-py3-none-any.whl", hash = "sha256:e8376fd2e1f112d164c32512da31ca582d719685ecf4761d083a0b2e6a2b111b", size = 102425, upload-time = "2026-12-23T06:51:37.247Z" },
 ]
 
 [[package]]
@@ -331,7 +335,7 @@ torch-default = [
 [package.metadata]
 requires-dist = [
     { name = "av", marker = "extra == 'video'", specifier = ">=17" },
-    { name = "carla-driver-interface", marker = "extra == 'carla'", git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=347d8bb912829ce3b41471f834f02708bbd53e46" },
+    { name = "carla-driver-interface", marker = "extra == 'carla'", specifier = ">=2.11.0,<3" },
     { name = "duckdb", specifier = ">=1.1" },
     { name = "filelock", specifier = ">=4.3.0" },
     { name = "numpy", specifier = ">=1.24" },
