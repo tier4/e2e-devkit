@@ -69,7 +69,7 @@ def _panels(*panels: Panel, footnote: str = "", legend: list[LegendEntry] = ()) 
 def _dots(
     rows: list[DotRow], rules: list[Rule] = (), legend: list[LegendEntry] = ()
 ) -> Image.Image:
-    return render_dot_rows(rows, (-1.0, 2.0), Pen(GREEN, 6.0), list(rules), "x", list(legend), 3)
+    return render_dot_rows(rows, (-1.0, 2.0), list(rules), "x", list(legend), 3)
 
 
 def test_a_line_breaks_at_nan_and_runs_on_after_it():
@@ -114,8 +114,11 @@ def test_a_thick_line_on_the_edge_of_its_range_stays_in_its_plot():
     assert columns.min() >= ground_columns.min() and columns.max() <= ground_columns.max()
 
 
-def test_dots_bars_and_rules_share_one_x_scale():
-    rows = [DotRow("a", [Dot(0.5, 0.0, Marker(5.0, RED))]), DotRow("b", [], bar=0.5)]
+def test_dots_and_rules_share_one_x_scale():
+    rows = [
+        DotRow("a", [Dot(0.5, 0.0, Marker(5.0, RED))]),
+        DotRow("b", [Dot(0.5, 0.0, Marker(5.0, GREEN))]),
+    ]
     image = _dots(rows, [Rule(0.5, Pen(BLUE, 1.0), vertical=True)])
     centre = {
         color: np.flatnonzero(_mask(image, color).any(axis=0)).mean()
@@ -145,7 +148,7 @@ def test_an_x_label_wider_than_the_plot_stays_inside_the_chart():
     width = canvas.font(chart.LABEL_PX).getlength("W")
     label = "W" * int((chart.WIDTH - 2 * chart.PAD - 20) / width)
     rows = [DotRow("a", [], note="word " * 60)]  # the note moves the plot to the left
-    image = render_dot_rows(rows, (-1.0, 2.0), Pen(GREEN, 6.0), [], label, [], 3)
+    image = render_dot_rows(rows, (-1.0, 2.0), [], label, [], 3)
     band = _mask(image, "#000000")[image.height - chart.PAD - chart.LABEL_PX - 10 :]
     columns = np.flatnonzero(band.any(axis=0))
     assert columns.min() >= chart.PAD - 2 and columns.max() <= chart.WIDTH - chart.PAD + 2
@@ -181,7 +184,6 @@ def test_long_legend_labels_take_fewer_columns_and_long_titles_a_second_line():
         (lambda: Dot(0.0, 0.6, Marker(3.0, RED)), "leaves its row"),
         (lambda: Dot(0.0, math.nan, Marker(3.0, RED)), "leaves its row"),
         (lambda: Dot(math.nan, 0.0, Marker(3.0, RED)), "not finite"),
-        (lambda: DotRow("a", [], bar=math.inf), "has its bar at inf"),
         (lambda: Panel([], (1.0, 1.0)), "x_range must be finite and increase"),
         (lambda: Panel([], (0.0, math.inf)), "x_range must be finite and increase"),
         (
@@ -229,7 +231,7 @@ def test_long_legend_labels_take_fewer_columns_and_long_titles_a_second_line():
             "leaves .* px for its plot, less than 200",
         ),
         (
-            lambda: render_dot_rows([DotRow("W" * 100, [])], (5.5, 9.5), Pen(RED), [], "x", [], 1),
+            lambda: render_dot_rows([DotRow("W" * 100, [])], (5.5, 9.5), [], "x", [], 1),
             "the row labels leave .* px for the plot, less than 200",
         ),
         (
@@ -249,16 +251,15 @@ def test_long_legend_labels_take_fewer_columns_and_long_titles_a_second_line():
         (lambda: DotRow("a", [], note="a\nb"), "note"),
         (lambda: _panels(Panel(SERIES, (0.0, 1.0)), footnote="a\nb"), "footnote"),
         (
-            lambda: render_dot_rows([DotRow("a", [])], (0.0, 1.0), Pen(RED), [], "a\nb", [], 1),
+            lambda: render_dot_rows([DotRow("a", [])], (0.0, 1.0), [], "a\nb", [], 1),
             "x label",
         ),
         (lambda: render_line_panels([Panel(SERIES, (0.0, 1.0))], 1, [], 1, "w" * 400), "footnote"),
         (
-            lambda: render_dot_rows([DotRow("a", [])], (0.0, 1.0), Pen(RED), [], "w" * 400, [], 1),
+            lambda: render_dot_rows([DotRow("a", [])], (0.0, 1.0), [], "w" * 400, [], 1),
             "x label",
         ),
         (lambda: _dots([DotRow("a", [Dot(2.5, 0.0, Marker(3.0, RED))])]), "outside x_range"),
-        (lambda: _dots([DotRow("a", [], bar=-1.5)]), "outside x_range"),
         (lambda: _dots([DotRow("a", [])], [Rule(0.5, Pen(RED, 1.0), False)]), "rules are vertical"),
         (
             lambda: _dots([DotRow("a", [])], legend=[LegendEntry("w" * 400, Pen(RED, 2.0))]),
@@ -413,7 +414,7 @@ def test_end_tick_labels_and_wide_x_labels_stay_in_their_cells():
     bigger = (1.7e12, 1.7e12 + 60)  # first tick label wider than the y tick labels' room
     image = _panels(Panel([Series(list(bigger), [0.0, 1.0], Pen(RED))], bigger))
     assert not _mask(image, "#000000")[:, : chart.PAD - 1].any()
-    dots = render_dot_rows([DotRow("a", [])], big, Pen(GREEN), [], "x", [], 1)
+    dots = render_dot_rows([DotRow("a", [])], big, [], "x", [], 1)
     ink = _mask(dots, "#000000")
     assert not ink[:, : chart.PAD - 1].any() and not ink[:, chart.WIDTH - chart.PAD + 1 :].any()
 

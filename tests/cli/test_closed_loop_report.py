@@ -5,11 +5,14 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from e2e_devkit.cli import main as cli_main
 from e2e_devkit.common.launch import RankInfo, write_rank_record
 from e2e_devkit.data.rosbag.execution import simulator_result
 from e2e_devkit.data.t4.writer import SceneDatasetWriter
+from e2e_devkit.viz.render.canvas import rgb
+from e2e_devkit.viz.render.style import SERIES
 from tests.cli.test_evaluate_executed_scenes import case_tags, stored
 from tests.fixtures.margin import RIGHT, ego_poses, routed_recording, scene
 
@@ -22,7 +25,7 @@ START = 1_700_000_000_000_000_000
 SCORING = {"evaluators": {}, "devkit": {}, "fingerprint": "f"}
 
 
-def rank_results(directory, ranks, *, runs=None):
+def rank_results(directory, ranks, *, runs=None, models=("a",)):
     """`results_<r>.json` in `directory` as evaluate-executed-scenes writes them, one per item of
     `ranks` (its judged cases and refused Scenes), of run "r" or of `runs[r]`."""
     for rank, (judged, refused) in enumerate(ranks):
@@ -30,7 +33,7 @@ def rank_results(directory, ranks, *, runs=None):
             directory / f"results_{rank}.json",
             RankInfo(rank, len(ranks)),
             "r" if runs is None else runs[rank],
-            models=["a"],
+            models=list(models),
             scoring_identity=SCORING,
             judged=judged,
             refused=refused,
@@ -217,3 +220,52 @@ def test_a_missing_rank_and_ranks_of_two_runs_are_refused(tmp_path, capsys):
     (results / "results_0.json").unlink()
     assert report(argv) == 2
     assert "results_0.json: no such rank result" in capsys.readouterr().err
+
+
+def margin_run(passed, *above):
+    """A judged margin run whose counted road users came `above` metres over their 1 m line."""
+    records = [{"distance_m": 1.0 + gap, "line_m": 1.0} for gap in above]
+    return {"passed": passed, "result": {"diagnostics": {"margin": {"road_users": records}}}}
+
+
+def margin_report(tmp_path, cases, models, chart):
+    results = rank_results(tmp_path / "results", [(cases, {})], models=models)
+    scenes = {case["scene_id"]: () for case in cases}
+    argv = ["--results-dir", str(results), "--output-dir", str(tmp_path / "out")]
+    for model in models:
+        argv += ["--execution", f"{model}={dataset(tmp_path / model, scenes)}"]
+    return report([*argv, "--margin-chart", str(chart)])
+
+
+def _columns(image, color):
+    """The columns of the pixels of `color`."""
+    return np.flatnonzero((image == rgb(color)).all(axis=-1).any(axis=0))
+
+
+def test_the_margin_chart_places_each_model_at_its_smallest_distance_above_a_line(tmp_path):
+    cases = [
+        {**CASE, "models": {"a": margin_run(True, 2.0, 0.8), "b": margin_run(False, -0.3)}},
+        {**CASE, "scene_id": "far", "models": {"a": margin_run(None, 9.0), "b": margin_run(True)}},
+    ]
+    chart = tmp_path / "margins.png"
+    assert margin_report(tmp_path, cases, ["a", "b"], chart) == 0
+    image = np.asarray(Image.open(chart).convert("RGB"))
+    legend = image.shape[0] // 4  # the legend's keys sit above the rows
+    a, b = (_columns(image[legend:], color) for color in SERIES[:2])
+    assert len(a) and len(b) and b.min() < a.min()  # b's -0.3 m is left of a's 0.8 m
+    assert a.max() > image.shape[1] * 0.6  # a's 9 m sits at the right edge
+
+
+@pytest.mark.parametrize(
+    ("judge", "models", "chart", "named"),
+    [
+        ("yield_crossing", "a", "m.png", "no margin case"),
+        ("margin", "abcde", "m.png", "at most 4 models"),
+        ("margin", "a", "m.svg", "must end in .png"),
+    ],
+)
+def test_a_margin_chart_it_cannot_draw_is_refused(tmp_path, capsys, judge, models, chart, named):
+    runs = {model: margin_run(True, 1.0) for model in models}
+    cases = [{**CASE, "judge": judge, "models": runs}]
+    assert margin_report(tmp_path, cases, list(models), tmp_path / chart) == 2
+    assert named in capsys.readouterr().err

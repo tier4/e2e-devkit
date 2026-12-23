@@ -171,8 +171,10 @@ class RolloutTrace:
     It holds the recorded start row, the data list's row it was selected by, that start row's frame
     id and the episode's recorded frames. Per live tick it holds the ego pose ``poses`` `(K, 4)`
     `[x, y, cos, sin]` in the recording's axes, its speed ``speeds`` `(K,)`, the served recorded row
-    counted from the start row (``served``) and whether the ego was in an at-fault collision
-    (``collisions``).
+    counted from the start row (``served``), whether the ego was in an at-fault collision
+    (``collisions``), the ego box's distance to the nearest road border ``border_m`` `(K,)` (NaN
+    with no border in reach) and the distance to the recorded path ``deviation_m`` `(K,)` (NaN where
+    unmeasured), both in metres.
     """
 
     start_row: int
@@ -183,6 +185,8 @@ class RolloutTrace:
     speeds: torch.Tensor
     served: list[int]
     collisions: list[bool]
+    border_m: torch.Tensor
+    deviation_m: torch.Tensor
 
 
 def read_trace(path: Path) -> RolloutTrace:
@@ -208,6 +212,10 @@ def read_trace(path: Path) -> RolloutTrace:
         speeds=float64([step["speed"] for step in steps]),
         served=[int(step["rec_idx"]) for step in steps],
         collisions=[bool(step["collision"]) for step in steps],
+        border_m=float64(
+            [math.nan if step["rb_dist_m"] is None else step["rb_dist_m"] for step in steps]
+        ),
+        deviation_m=float64([step["gt_deviation_m"] for step in steps]),
     )
 
 

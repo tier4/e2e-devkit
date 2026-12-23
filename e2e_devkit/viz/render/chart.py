@@ -29,7 +29,6 @@ PAD = 16
 TITLE_PX, LABEL_PX, TICK_PX, LEGEND_PX, ROW_LABEL_PX, NOTE_PX = 18, 15, 13, 15, 14, 13
 PLOT_PX = 250
 ROW_PX = 60
-BAR_HALF = 0.42
 KEY_PX = 44
 DOT_TICK_PX = 100  # a dot chart's x ticks: about one per this many pixels of plot
 NOTE_MAX_PX = 320  # a dot row's note wraps at this width; the row grows to hold its lines
@@ -157,22 +156,16 @@ class Dot:
 
 @dataclass(frozen=True)
 class DotRow:
-    """One labelled row of a dot chart.
-
-    Its dots, an optional bar at `bar`, and a note right of the plot, wrapped.
-    """
+    """One labelled row of a dot chart: its dots, and a note right of the plot, wrapped."""
 
     label: str
     dots: Sequence[Dot]
-    bar: float | None = None
     note: str = ""
 
     def __post_init__(self) -> None:
-        """Keep the bar at a finite x, and the label and note on one line each (the note wraps)."""
+        """Keep the label and note on one line each (the note wraps)."""
         _one_line("row label", self.label)
         _one_line("note", self.note)
-        if self.bar is not None and not math.isfinite(self.bar):
-            raise ValueError(f"row {self.label!r} has its bar at {self.bar}")
 
 
 def render_line_panels(
@@ -297,7 +290,6 @@ def render_line_panels(
 def render_dot_rows(
     rows: Sequence[DotRow],
     x_range: tuple[float, float],
-    bar_pen: Pen,
     rules: Sequence[Rule],
     x_label: str,
     legend: Sequence[LegendEntry],
@@ -316,7 +308,6 @@ def render_dot_rows(
     x0, x1 = x_range
     values = [
         *(dot.x for row in rows for dot in row.dots),
-        *(row.bar for row in rows if row.bar is not None),
         *(rule.at for rule in rules),
     ]
     outside = [value for value in values if not x0 <= value <= x1]
@@ -369,11 +360,6 @@ def render_dot_rows(
     crop = (round(box[0]), round(box[1]), round(box[2]), round(box[3]))
     plot = image.crop(crop)
     plot_draw = ImageDraw.Draw(plot)
-    for index, row in enumerate(rows):
-        if row.bar is not None:
-            x, middle = px(row.bar) - crop[0], py(index) - crop[1]
-            half = BAR_HALF * ROW_PX * s
-            _stroke(plot, plot_draw, [(x, middle - half), (x, middle + half)], bar_pen)
     for rule in rules:
         x = px(rule.at) - crop[0]
         _stroke(plot, plot_draw, [(x, 0.0), (x, float(crop[3] - crop[1]))], rule.pen)

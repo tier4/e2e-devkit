@@ -108,7 +108,7 @@ the packages inside it need not sit together: `data` (the modules directly in `d
 | `evaluation/runtime` | What every job runs with: Driver and evaluator construction, failure bisection, result records, model and scoring identity |
 | `evaluation/open_loop/datalist` | Stored windows and anchor selections shared by inference and reference replay |
 | `evaluation` | The latency job and the [evaluation recording format](../evaluation-runs.md) |
-| `evaluation/closed_loop` | Batched rollouts, scenario selection and joining executions to a reference |
+| `evaluation/closed_loop` | Batched rollouts, scenario selection and joining executions to a reference; `charts.py` draws margin results and rollout traces with `viz/render/chart.py` |
 | `evaluation/runner` | Batch scoring, per-metric aggregation and the [recorded evaluation report](../evaluation-runs.md) |
 | `evaluation/closed_loop/executed_scenes` | Compare multiple executions using the shared runner and combine scenario verdicts |
 | `evaluation/open_loop` | Open-loop jobs that run inference and call the shared scoring layer |

@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 
+import numpy as np
 import pytest
 import torch
+from PIL import Image
 
 from e2e_devkit.cli import main
 from e2e_devkit.evaluation.closed_loop.traces import read_trace
+from e2e_devkit.viz.render.canvas import rgb
+from e2e_devkit.viz.render.style import SERIES
 from tests.fixtures.closed_loop import closed_loop_listing
 
 
@@ -49,6 +54,12 @@ def test_a_trace_reads_back_the_poses_and_rows_it_wrote(rolled_out):
     trace = read_trace(path)
     assert trace.served == [step["rec_idx"] for step in steps]
     assert trace.poses[:, :2].tolist() == [step["ego"] for step in steps]
+    border = [math.nan if step["rb_dist_m"] is None else step["rb_dist_m"] for step in steps]
+    torch.testing.assert_close(
+        trace.border_m, torch.tensor(border, dtype=torch.float64), equal_nan=True
+    )
+    deviation = torch.tensor([step["gt_deviation_m"] for step in steps], dtype=torch.float64)
+    torch.testing.assert_close(trace.deviation_m, deviation, equal_nan=True)
     torch.testing.assert_close(
         trace.poses[:, 2:].norm(dim=-1), torch.ones(len(steps), dtype=torch.float64)
     )
@@ -191,3 +202,45 @@ def test_range_trace_must_end_at_the_selected_range(rolled_out, tmp_path, capsys
         ]
     )
     assert code != 0 and "is not an episode of" in capsys.readouterr().err
+
+
+def _visualize(listing, scene, rollouts, *extra):
+    argv = ["visualize", "--data-list", str(listing), "--scene", scene, "--view", "bev"]
+    for label, trace in rollouts.items():
+        argv += ["--rollout", f"{label}={trace}"]
+    return main([*argv, "--height", "200", *extra])
+
+
+@pytest.mark.parametrize("rolled_out", ["anchor"], indirect=True)
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="videos are encoded through ffmpeg")
+def test_the_rollout_chart_draws_a_line_per_rollout(rolled_out, tmp_path):
+    listing, scene, trace = rolled_out
+    chart = tmp_path / "rollouts.png"
+    video = ["--output", str(tmp_path / "x.mp4")]
+    assert _visualize(listing, scene, {"a": trace, "b": trace}, *video, "--chart", str(chart)) == 0
+    image = np.asarray(Image.open(chart).convert("RGB"))
+    for color in SERIES[:2]:
+        assert (image == rgb(color)).all(axis=-1).sum() > 50
+
+
+@pytest.mark.parametrize("rolled_out", ["anchor"], indirect=True)
+@pytest.mark.parametrize(
+    ("count", "chart", "named"),
+    [(1, "x.svg", "a .png --chart"), (5, "x.png", "at most 4 rollouts")],
+)
+def test_a_rollout_chart_it_cannot_draw_is_refused(
+    rolled_out, tmp_path, capsys, count, chart, named
+):
+    listing, scene, trace = rolled_out
+    rollouts = {f"r{index}": trace for index in range(count)}
+    output = ["--output", str(tmp_path / "x.mp4"), "--chart", str(tmp_path / chart)]
+    assert _visualize(listing, scene, rollouts, *output) == 2
+    assert named in capsys.readouterr().err
+
+
+def test_a_chart_needs_rollouts(tmp_path, capsys):
+    listing = tmp_path / "list.json"
+    closed_loop_listing(tmp_path, 1).write(listing)
+    argv = ["visualize", "--data-list", str(listing), "--output", str(tmp_path / "x.png")]
+    assert main([*argv, "--chart", str(tmp_path / "c.png")]) == 2
+    assert "--chart draws --rollout traces" in capsys.readouterr().err

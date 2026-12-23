@@ -316,6 +316,12 @@ Per run directory:
 | `run.json`, `rank_<rank>.json` | The run's scope and each rank's record. |
 | `rollouts/driver/<route>_0_<frames>.rollout.jsonl` | The per-tick trace. |
 
+`t4e2e visualize --rollout a=<trace> --rollout b=<trace> --view bev --output run.mp4` draws traces
+of one episode as a BEV video. `--chart rollouts.png` also draws them as line panels over the ticks:
+each rollout's speed, its ego box's distance to the road border and its distance to the recorded
+path, with a dashed rule at the onset of each at-fault collision. A panel is left out when no trace
+measured its distance.
+
 The summaries pool the rollouts of both perception
 modes; split them by the rows' `perception_mode`, as the `reproducer` block (repeats, snaps) means
 different things in each mode.
