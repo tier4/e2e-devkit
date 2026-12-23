@@ -1,6 +1,6 @@
-# Offline closed-loop timing of the turn indicator in one executed episode: was it on early
-# enough before the case's move? Required evidence: the executed Scene (ego poses, an
-# EgoShape, the ego's turn indicator, the map and, for a lane change or an avoidance, the route
+# Offline closed-loop use of the turn indicator in one executed episode: was it on early enough
+# before the case's move, and on for the time it should be? Required evidence: the executed
+# Scene (ego poses, an EgoShape, the ego's turn indicator, the map and, for a lane change or an avoidance, the route
 # on its first row) and a TurnIndicatorOnReference in references["turn_indicator_on"]: the
 # move (lane_change, avoidance or pull_out), a lane change's side, the recorded (human)
 # drive's poses (an avoidance's side is where it went out to) and the case window.
@@ -9,15 +9,25 @@
 # - lane change: the box is no longer wholly in the route's start lane;
 # - avoidance: the same (one never wholly in it, or that stays in it: the move's start);
 # - pull-out: moving off, to the right (traffic keeps left).
-# timing_score, 0 to 1, is the time the indicator came on before it over lead_s, whether or not
-# it stayed on. No pass or fail. No timing without the move on the run, when the run starts less
-# than lead_s before it, when the case gives a lane change no side, or when unknown rows could
-# hide an earlier signal. The open-loop turn_indicator compares one predicted value instead.
+# Two independent scores, 0 to 1, no pass or fail and none without the move on the run or when the
+# case gives a lane change no side. Neither is given where unknown rows could change it.
+# - timing_score: the time the indicator came on before that row over lead_s, whether or not it
+#   stayed on. None when the run starts less than lead_s before it.
+# - keeping_score: time on x direction. Time on: the share of the rows from switch-on to the
+#   move's end (a lane change: wholly in the target lane; an avoidance: settle_fraction of its
+#   furthest shift; a pull-out: moved_m toward the road) with the indicator on, times the
+#   switch-off (1 up to off_full_s after that end, 0 from off_zero_s). Direction: 0 with the
+#   other side or the hazard lights (an avoidance's signal back, once out of the lane, is off),
+#   else 1. None when the run ends too soon to tell the switch-off.
+# The open-loop turn_indicator compares one predicted value instead.
 evaluators:
   turn_indicator_on:
     type: turn_indicator_on
     # The lead (s) that scores full timing.
     lead_s: 3.0
+    # The switch-off's delay (s) after the move that scores 1 (UN R79's limit), and 0.
+    off_full_s: 0.5
+    off_zero_s: 3.0
     # A box up to this (m) outside a lane still counts as inside. Margin's value.
     lane_tolerance_m: 0.1
     # Avoidance: the least shift out (m) that is one, and how close (m) to where it started

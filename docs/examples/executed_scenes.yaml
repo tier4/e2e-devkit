@@ -9,5 +9,5 @@ evaluators:
   lead_departure: {type: lead_departure}
   # Lane changes, avoidances and pull-outs, judged beside margin (needed whenever margin is).
   lane_goal: {type: lane_goal}
-  # The turn indicator's timing in the same cases (optional): a score, never a verdict.
+  # The turn indicator's timing and keeping in the same cases (optional): scores, never a verdict.
   turn_indicator_on: {type: turn_indicator_on}

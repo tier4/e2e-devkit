@@ -1,7 +1,7 @@
-"""The turn indicator's timing rule, on per-row indicators: how long before the move did it come on?
+"""The turn indicator's two rules, on per-row indicators: how long before the move did it come on, and was it on for the time it should be?
 
-Pure: it reads the run's indicator on each row (``TurnIndicator`` codes) and the move's
-reference row and done row (``moments``), and returns Python ints and floats. Rows are the
+Every function here is pure: it reads the run's indicator on each row (``TurnIndicator`` codes)
+and the move's reference row and done row (``moments``), and returns Python ints and floats. Rows are the
 executed Scene's from the first, where the planner's own indicator starts.
 
 - Switch-on: the first row, at or before the done row, with the move's side on.
@@ -9,15 +9,26 @@ executed Scene's from the first, where the planner's own indicator starts.
   reference row. On only after the reference row scores 0, as does never on before the move
   was done. The first row counts even when the indicator goes off again before the move: how
   long it stays on is not timing.
+- Keeping, independent of timing: time on x direction. Time on: on until the move is done,
+  then off. It is the share of the rows from the switch-on to the done row with the move's side
+  on (off too soon and a gap lower it), times the switch-off (off too late lowers it). The
+  switch-off is the delay from the done row to the first row from it with the move's side not
+  on: 1 up to ``off_full_s``, falling linearly to 0 at ``off_zero_s``. Direction: 1, or 0 with
+  the other side or the hazard lights on any row from the switch-on to the done row, except an
+  avoidance's signal back (the other side from ``return_row`` on), which is off. Never on before
+  the move was done scores 0.
 
 No timing: a run whose first row is less than ``full_s`` before the reference row
-(``short_lead_in``) cannot show a full lead, and one with an unknown row that could have been
-an earlier switch-on (``unknown_indicator``) does not show its lead.
+(``short_lead_in``) cannot show a full lead. No keeping: one that ends with the indicator still on
+less than ``off_zero_s`` after the done row (``short_run_out``) cannot show its switch-off, unless
+keeping is 0 already. Neither is given when an unknown row could change it, on or off
+(``unknown_indicator``).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -25,7 +36,9 @@ from t4scene.data.ego import TurnIndicator
 
 #: No timing verdict: the run starts too close to the move for a full lead.
 SHORT_LEAD_IN = "short_lead_in"
-#: No timing verdict: on an unknown row the indicator could have been on earlier.
+#: No keeping verdict: the run ends too soon after the move, the indicator still on.
+SHORT_RUN_OUT = "short_run_out"
+#: No verdict: an unknown row could change the score.
 UNKNOWN_INDICATOR = "unknown_indicator"
 
 
@@ -82,4 +95,102 @@ def signal_timing(
         room_s=room_s,
         timing=None if undecided else timing,
         undecided=undecided,
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class SignalKeeping:
+    """How one run's turn indicator was kept; see the module notes.
+
+    on_share: the share of the rows from the switch-on to the done row with the move's side on;
+    gaps, wrong_rows: counted over them (a gap: an off stretch it came back on after). off_delay_s: from the done row to the switch-off, None while still on at the end.
+    off: the switch-off's factor, None when the run ends too soon to tell. All None without a
+    switch-on. keeping: None when ``undecided``. An unknown row counts as off in all of them.
+    """
+
+    on_share: float | None = None
+    gaps: int | None = None
+    wrong_rows: int | None = None
+    off_delay_s: float | None = None
+    off: float | None = None
+    keeping: float | None = None
+    undecided: str | None = None
+
+
+def signal_keeping(
+    indicator: npt.ArrayLike,
+    *,
+    side: int,
+    done_row: int,
+    interval_s: float,
+    off_full_s: float,
+    off_zero_s: float,
+    return_row: int | None = None,
+) -> SignalKeeping:
+    """Score how a run's indicator `(T,)` was kept for a move to `side` (``TurnIndicator.LEFT`` or ``RIGHT``).
+
+    done_row: the move's done row, ``done_row < T``. interval_s: the time between rows.
+    off_full_s, off_zero_s: the switch-off delays that score 1 and 0, ``off_full_s <
+    off_zero_s``. return_row: from this row the other side is the signal back; None for a move
+    without one.
+    """
+    indicator = np.asarray(indicator)
+    if side not in (TurnIndicator.LEFT, TurnIndicator.RIGHT):
+        raise ValueError(f"side must be LEFT or RIGHT, got {side!r}")
+    if not 0 <= done_row < len(indicator):
+        raise ValueError("need done_row inside the run")
+    other = TurnIndicator.RIGHT if side == TurnIndicator.LEFT else TurnIndicator.LEFT
+
+    def kept(value: int) -> SignalKeeping:
+        """The keeping with this value on the unknown rows."""
+        known = np.where(indicator == TurnIndicator.UNKNOWN, value, indicator)
+        return _known_keeping(
+            known, side, other, done_row, interval_s, off_full_s, off_zero_s, return_row
+        )
+
+    result = kept(TurnIndicator.DISABLED)
+    if (indicator == TurnIndicator.UNKNOWN).any() and kept(side).keeping != result.keeping:
+        return replace(result, keeping=None, undecided=UNKNOWN_INDICATOR)
+    return result
+
+
+def _known_keeping(
+    indicator: npt.NDArray[Any],
+    side: int,
+    other: int,
+    done_row: int,
+    interval_s: float,
+    off_full_s: float,
+    off_zero_s: float,
+    return_row: int | None,
+) -> SignalKeeping:
+    """:func:`signal_keeping` of an indicator without unknown rows."""
+    switched = np.flatnonzero(indicator[: done_row + 1] == side)
+    if not len(switched):
+        return SignalKeeping(keeping=0.0)
+    on_row = int(switched[0])
+    rows = indicator[on_row : done_row + 1]
+    on = rows == side
+    back = np.zeros(len(rows), dtype=bool)
+    if return_row is not None:
+        back[max(return_row - on_row, 0) :] = True
+    wrong_rows = int(((rows == TurnIndicator.HAZARD) | ((rows == other) & ~back)).sum())
+    on_share = float(on.mean())
+    after = indicator[done_row:]
+    switched_off = np.flatnonzero(after != side)
+    off_delay_s = float(switched_off[0] * interval_s) if len(switched_off) else None
+    # Still on at the end: the delay is at least the time left, a verdict once that scores 0.
+    delay_s = (len(after) - 1) * interval_s if off_delay_s is None else off_delay_s
+    off: float | None = float(np.clip((off_zero_s - delay_s) / (off_zero_s - off_full_s), 0.0, 1.0))
+    if off_delay_s is None and delay_s < off_zero_s - 1e-9:
+        off = None
+    keeping = 0.0 if wrong_rows else None if off is None else on_share * off
+    return SignalKeeping(
+        on_share=on_share,
+        gaps=int((on[1:] & ~on[:-1]).sum()),
+        wrong_rows=wrong_rows,
+        off_delay_s=off_delay_s,
+        off=off,
+        keeping=keeping,
+        undecided=SHORT_RUN_OUT if keeping is None else None,
     )

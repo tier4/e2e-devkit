@@ -47,7 +47,7 @@ need: an option left out takes the value shown here.
 | Closed loop | [margin](margin.yaml) | Closest distance to the road users that count in a lane change, an avoidance or a pull-out; at-fault contacts |
 | Closed loop | [lead_departure](lead_departure.yaml) | Set-off behind a lead vehicle: neither before the lead nor long after it |
 | Closed loop | [lane_goal](lane_goal.yaml) | A lane change has 95% of the box in the route's target lane within 12 s (easy: 10 s) of the route's switch to it, an avoidance past the vehicle standing in its start lane, then 70% back in that lane, a pull-out off its stop with 70% in the route's lane |
-| Closed loop | [turn_indicator_on](turn_indicator_on.yaml) | Turn indicator on at least 3 s before a lane change, an avoidance or a pull-out: timing, 0 to 1, no verdict |
+| Closed loop | [turn_indicator_on](turn_indicator_on.yaml) | Turn indicator on at least 3 s before a lane change, an avoidance or a pull-out (timing), and on until it is done, then off (keeping): two scores, 0 to 1, no verdict |
 
 Implementations follow the same names under
 [`evaluation/evaluators`](../../../e2e_devkit/evaluation/evaluators).

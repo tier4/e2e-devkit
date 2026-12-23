@@ -1,9 +1,12 @@
-"""The turn indicator's timing on per-row indicators: how long before the move it came on."""
+"""The turn indicator's timing and keeping on per-row indicators."""
 
 import numpy as np
 import pytest
 
-from e2e_devkit.evaluation.evaluators.turn_indicator_on.rules import signal_timing
+from e2e_devkit.evaluation.evaluators.turn_indicator_on.rules import (
+    signal_keeping,
+    signal_timing,
+)
 
 OFF, LEFT, RIGHT, HAZARD, UNKNOWN = 1, 2, 3, 4, 0
 
@@ -97,3 +100,100 @@ def test_rows_out_of_order_and_a_side_that_is_none_are_refused():
         _timing(_indicator([]), ref_row=61, done_row=60)
     with pytest.raises(ValueError, match="side"):
         _timing(_indicator([]), side=HAZARD)
+
+
+def _keeping(indicator, *, side=LEFT, done_row=60, return_row=None):
+    return signal_keeping(
+        indicator,
+        side=side,
+        done_row=done_row,
+        interval_s=0.1,
+        off_full_s=0.5,
+        off_zero_s=1.5,
+        return_row=return_row,
+    )
+
+
+def test_on_until_the_move_is_done_and_then_off_scores_one():
+    result = _keeping(_indicator(range(10, 61)))
+    assert (result.on_share, result.gaps, result.wrong_rows, result.off) == (1.0, 0, 0, 1.0)
+    assert result.keeping == 1.0 and result.off_delay_s == pytest.approx(0.1)
+
+
+def test_keeping_does_not_depend_on_when_the_indicator_came_on():
+    assert _keeping(_indicator(range(50, 61))).keeping == 1.0
+
+
+def test_off_too_soon_and_a_gap_cost_the_time_off():
+    early = _keeping(_indicator(range(10, 50)))
+    assert early.keeping == pytest.approx(40 / 51) and (early.gaps, early.off) == (0, 1.0)
+    gaps = _keeping(_indicator([*range(10, 30), *range(32, 40), *range(42, 61)]))
+    assert gaps.gaps == 2 and gaps.keeping == pytest.approx(47 / 51)
+
+
+@pytest.mark.parametrize(("last_on", "off"), [(64, 1.0), (69, 0.5), (74, 0.0), (78, 0.0)])
+def test_off_too_late_loses_keeping_by_its_delay(last_on, off):
+    result = _keeping(_indicator(range(10, last_on + 1)))
+    assert result.off == pytest.approx(off) and result.keeping == pytest.approx(off)
+
+
+def test_the_wrong_direction_scores_zero():
+    for wrong in (RIGHT, HAZARD):
+        indicator = _indicator(range(10, 61))
+        indicator[30:32] = wrong
+        result = _keeping(indicator)
+        assert result.keeping == 0.0 and result.wrong_rows == 2
+
+
+def test_the_signal_back_from_the_return_row_is_off_not_the_wrong_side():
+    indicator = _indicator(range(10, 50))
+    indicator[52:] = RIGHT
+    assert _keeping(indicator).keeping == 0.0
+    assert _keeping(indicator, return_row=40).keeping == pytest.approx(40 / 51)
+    # Before the return row it misleads, and the hazard lights always do.
+    assert _keeping(indicator, return_row=55).keeping == 0.0
+    indicator[55] = HAZARD
+    assert _keeping(indicator, return_row=40).keeping == 0.0
+
+
+@pytest.mark.parametrize("after", [RIGHT, HAZARD])
+def test_the_other_side_after_the_move_is_a_switch_off(after):
+    indicator = _indicator(range(10, 63))
+    indicator[63:] = after
+    assert _keeping(indicator).keeping == 1.0
+
+
+@pytest.mark.parametrize(
+    ("unknown", "last_on", "wrong", "keeping"),
+    [
+        (30, 60, [], None),  # within the move: on, or a gap
+        (5, 60, [], None),  # it could have come on there
+        (62, 60, [], 1.0),  # after the move, off in time either way
+        (66, 70, [], None),  # left on: it could have gone off there
+        (30, 60, [40], 0.0),  # the wrong side scores 0 either way
+    ],
+)
+def test_unknown_rows_leave_no_keeping_only_where_they_could_change_it(
+    unknown, last_on, wrong, keeping
+):
+    indicator = _indicator(range(10, last_on + 1))
+    indicator[wrong] = RIGHT
+    indicator[unknown] = UNKNOWN
+    result = _keeping(indicator)
+    assert result.keeping == keeping
+    assert result.undecided == ("unknown_indicator" if keeping is None else None)
+
+
+def test_never_on_before_the_move_is_done_has_no_keeping_points():
+    result = _keeping(_indicator(range(61, 80)))
+    assert (result.keeping, result.on_share, result.off) == (0.0, None, None)
+
+
+def test_a_run_ending_soon_after_the_move_with_the_indicator_on_has_no_keeping():
+    still_on = _indicator(range(10, 70), rows=70)
+    result = _keeping(still_on)
+    assert (result.keeping, result.off, result.undecided) == (None, None, "short_run_out")
+    still_on[20] = RIGHT  # the wrong side scores 0 whenever it goes off
+    assert (_keeping(still_on).keeping, _keeping(still_on).undecided) == (0.0, None)
+    # Still on once the delay scores 0: a verdict.
+    assert _keeping(_indicator(range(10, 76), rows=76)).keeping == 0.0
