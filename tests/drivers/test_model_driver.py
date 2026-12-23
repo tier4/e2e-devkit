@@ -508,3 +508,38 @@ def test_temporary_cancellation_survives_later_cleanup_failure():
         driver.drive_batch([scene(), scene()])
     assert driver.calls == 2
     assert "close failed" in str(caught.value.__cause__)
+
+
+def test_controllers_batch_only_due_sessions_and_keep_state_when_rows_change():
+    """A session keeps its own controller when a neighbour exits and its row moves."""
+
+    class Counter(Tracking):
+        ticks = 0
+
+        @staticmethod
+        def control_batch(controllers, scenes, references):
+            """Advance independent clocks and return the count for each persistent controller."""
+            commands = []
+            for controller, live, ref in zip(controllers, scenes, references, strict=True):
+                controller.ticks += 1
+                command = controller.control(live, ref)
+                commands.append(replace(command, velocity_mps=float(controller.ticks)))
+            return commands
+
+    driver = ModelDriver(Model(), Adapter(), controller_factory=Counter)
+    both = DecisionRequest(control=True)
+    control = DecisionRequest(plan=False, control=True)
+    for name in ("a", "b", "c"):
+        driver.start_session(name)
+    first = driver.drive_batch(
+        [frame(0), frame(1), frame(0)], ["a", "b", "c"], requests=[both, both, control]
+    )
+    assert [item.control.velocity_mps for item in first[:2]] == [1, 1]
+    assert first[2].control is None
+    driver.close_session("a")
+    second = driver.drive_batch([frame(2), frame(0)], ["b", "c"], requests=[control, both])
+    assert [item.control.velocity_mps for item in second] == [2, 1]
+    driver.start_session("b")
+    last = driver.drive_batch([frame(1), frame(0)], ["c", "b"], requests=[control, both])
+    assert [item.control.velocity_mps for item in last] == [2, 1]
+    driver.close()

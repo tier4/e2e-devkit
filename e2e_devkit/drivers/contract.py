@@ -20,7 +20,11 @@ from t4scene.requirements import SceneRequirements
 
 from e2e_devkit.data.t4.stored import NO_SENSORS, SensorRequest
 from e2e_devkit.data.window_id import plan_key
-from e2e_devkit.drivers.controllers.contract import Controller, ControlReference, control_at_tick
+from e2e_devkit.drivers.controllers.contract import (
+    Controller,
+    ControlReference,
+    controls_at_tick,
+)
 
 ModelInput = dict[str, Any]
 ModelBatch = dict[str, Any]
@@ -588,20 +592,20 @@ class SessionDriver:
                 elif result.timestamp_ns > int(scene.timestamps_ns[scene.current_index]):
                     raise ValueError("final plan timestamp cannot be after its Scene tick")
                 plans[i] = result
-        outputs = []
+        pending = {}
         for i, (session, request) in enumerate(zip(sessions, due, strict=True)):
             reference = references.get(i, session.reference)
-            command = None
             if (
                 request.control
                 and session.session_id is not None
                 and session.controller is not None
                 and reference is not None
             ):
-                # Native clocks can advance even if a later row or cleanup fails.
+                # A failed grouped call may have advanced any of its native clocks.
                 advanced.append(session.session_id)
-                command = control_at_tick(session.controller, observation(scenes[i]), reference)
-            outputs.append(DriverOutput(plans[i], command))
+                pending[i] = (session.controller, observation(scenes[i]), reference)
+        commands = dict(zip(pending, controls_at_tick(list(pending.values())), strict=True))
+        outputs = [DriverOutput(plan, commands.get(i)) for i, plan in enumerate(plans)]
         for i, (session, output) in enumerate(zip(sessions, outputs, strict=True)):
             if output.planning is not None:
                 self.on_tick(session, output.planning, scenes[i])

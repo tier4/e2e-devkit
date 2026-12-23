@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol, runtime_checkable
 
@@ -68,21 +69,54 @@ class Controller(Protocol):
         ...
 
 
-def control_at_tick(
-    controller: Controller, scene: T4Scene, reference: ControlReference
-) -> ControlOutput:
-    """Check input coverage and the command returned for this decision."""
-    # Validation and the live controller share the host clock. Leave model inputs untouched.
-    if isinstance(scene.timestamps_ns, torch.Tensor) and not scene.timestamps_ns.is_cpu:
-        scene = replace(scene, timestamps_ns=scene.timestamps_ns.cpu())
-    controller.requirements.validate(scene)
-    anchor_ns = int(scene.timestamps_ns[scene.current_index])
-    plan = reference.plan
-    if not 0 <= anchor_ns - plan.timestamp_ns <= plan_horizon_ns(plan):
-        raise ValueError("the control tick falls outside the reference trajectory")
-    output = controller.control(scene, reference)
-    validate_command(output, anchor_ns)
-    return output
+@runtime_checkable
+class GroupsControl(Protocol):
+    """Optional execution over independent sessions supplied by a single drive_batch call."""
+
+    @staticmethod
+    def control_batch(
+        controllers: Sequence[Controller],
+        scenes: Sequence[T4Scene],
+        references: Sequence[ControlReference],
+    ) -> Sequence[ControlOutput]:
+        """Advance each controller on its own Scene clock and return commands in request order."""
+        ...
+
+
+def controls_at_tick(
+    requests: Sequence[tuple[Controller, T4Scene, ControlReference]],
+) -> Sequence[ControlOutput]:
+    """Validate each decision and dispatch compatible sessions together when supported."""
+    if not requests:
+        return []
+    controllers, scenes, references = [], [], []
+    for controller, scene, reference in requests:
+        if isinstance(scene.timestamps_ns, torch.Tensor) and not scene.timestamps_ns.is_cpu:
+            scene = replace(scene, timestamps_ns=scene.timestamps_ns.cpu())
+        controller.requirements.validate(scene)
+        now = int(scene.timestamps_ns[scene.current_index])
+        if not 0 <= now - reference.plan.timestamp_ns <= plan_horizon_ns(reference.plan):
+            raise ValueError("the control tick falls outside the reference trajectory")
+        controllers.append(controller)
+        scenes.append(scene)
+        references.append(reference)
+    first = controllers[0]
+    if (
+        len(controllers) > 1
+        and isinstance(first, GroupsControl)
+        and all(type(c) is type(first) for c in controllers)
+    ):
+        outputs = first.control_batch(controllers, scenes, references)
+    else:
+        outputs = [
+            c.control(scene, ref)
+            for c, scene, ref in zip(controllers, scenes, references, strict=True)
+        ]
+    if len(outputs) != len(requests):
+        raise ValueError("control_batch must return one ControlOutput per requested Scene")
+    for output, scene in zip(outputs, scenes, strict=True):
+        validate_command(output, int(scene.timestamps_ns[scene.current_index]))
+    return outputs
 
 
 def validate_command(output: ControlOutput, anchor_ns: int) -> None:

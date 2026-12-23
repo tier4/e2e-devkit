@@ -16,7 +16,7 @@ from e2e_devkit.data.plans import PLAN_WIDTH
 from e2e_devkit.data.standstill import STANDSTILL_MPS
 from e2e_devkit.geometry.polylines import arc_lengths
 from e2e_devkit.geometry.transforms import pose_to_local, pose_to_world, unit_poses
-from e2e_devkit.sim.batched.executors import EgoExecutor, Executed
+from e2e_devkit.sim.batched.control import BatchedControl
 from e2e_devkit.sim.batched.frames import (
     FrameSelectorConfig,
     PoseKeyedFrameSelector,
@@ -31,6 +31,7 @@ from e2e_devkit.sim.batched.poses import (
     recorded_path_deviation,
 )
 from e2e_devkit.sim.batched.storage import FrameSource
+from e2e_devkit.sim.batched.tracking import Executed, PlacedTracking, PurePursuitTracking
 from e2e_devkit.sim.kinematics import steering_angle, yaw_rate
 
 RUNNING, MAX_STEPS, GOAL, DIVERGED, ENDED = range(5)
@@ -239,16 +240,16 @@ class BatchedReplaySimulator:
     def __init__(
         self,
         episodes: Episode,
-        executor: EgoExecutor,
+        tracking: PlacedTracking | PurePursuitTracking | BatchedControl,
         config: SimulatorConfig,
         observers: Sequence[TickObserver] = (),
         start_lateral_m: torch.Tensor | None = None,
         *,
         first_recorded_rows: torch.Tensor | None = None,
     ) -> None:
-        """Bind the episodes, the ego executor, the configuration and the observers that measure every tick.
+        """Bind the episodes, ego tracking, the configuration and the observers that measure every tick.
 
-        A `concurrent` executor advances each tick on its own thread while the observers measure it.
+        A native tracking loop advances each tick on its own thread while the observers measure it.
         `reset` starts the episodes, each ego `start_lateral_m` `(B,)` metres to the left of its first
         recorded pose, its history moved with it (none by default).
         """
@@ -256,11 +257,11 @@ class BatchedReplaySimulator:
         self.first_recorded_rows = first_recorded_rows
         self.ego_history_rows: torch.Tensor | None = None
         self.episodes = episodes
-        self.executor = executor
-        # a thread only for an executor that runs without the GIL; `results` shuts it down
+        self.tracking = tracking
+        # Only native tracking runs without the GIL.
         self.executing = (
-            ThreadPoolExecutor(1, thread_name_prefix="ego_executor")
-            if executor.concurrent
+            ThreadPoolExecutor(1, thread_name_prefix="ego_tracking")
+            if tracking.concurrent
             else None
         )
         self.config = config
@@ -483,16 +484,16 @@ class BatchedReplaySimulator:
         self.speed = torch.where(active, speed, self.speed)
 
     def _execute(self, state: tuple, predicted: torch.Tensor) -> Executed:
-        """Record the tick and run the executor on `state`.
+        """Record the tick and advance ego tracking on `state`.
 
-        A concurrent executor runs on its own thread while the tick is recorded; its native step has
-        finished before an exception of the recording leaves.
+        Native tracking runs on its own thread while the observers record the tick.
+        Always finish the native step before propagating an observer failure.
         """
         active = state[-2]
         if self.executing is None:
             self._record(active, predicted)
-            return self.executor.execute(*state)
-        future = self.executing.submit(self.executor.execute, *state)
+            return self.tracking.advance(*state)
+        future = self.executing.submit(self.tracking.advance, *state)
         try:
             self._record(active, predicted)
         finally:
@@ -510,9 +511,7 @@ class BatchedReplaySimulator:
         self.declined[rows] = ~adopt
         taking = rows[adopt]
         local = unit_poses(plans[adopt][..., :4].to(self.pose.dtype))
-        world = self.executor.prepare(
-            pose_to_world(local, self.pose[taking][:, None]), self.config.dt
-        )
+        world = pose_to_world(local, self.pose[taking][:, None])
         if self.plan is None or self.motion is None:
             self.plan = torch.zeros(
                 len(self.rows), world.shape[1], 4, dtype=self.pose.dtype, device=self.pose.device
@@ -543,10 +542,14 @@ class BatchedReplaySimulator:
         self.replan_rows = self.replan_rows & active
         return SimulatorStep(scene=self.scene, replan=self.replan_rows, active=active)
 
-    def results(self) -> dict[str, torch.Tensor]:
-        """Return the recorded per-tick state and the observers' measurements `(B, K, ...)` and the `finals` of every row."""
+    def close(self) -> None:
+        """Join the optional native worker, including when the planner failed mid-rollout."""
         if self.executing is not None:
             self.executing.shutdown()
+
+    def results(self) -> dict[str, torch.Tensor]:
+        """Return the recorded per-tick state and the observers' measurements `(B, K, ...)` and the `finals` of every row."""
+        self.close()
         if not self.record.get("pose"):
             raise ValueError("no tick was simulated: every episode ended when it was reset")
         out = {key: torch.stack(values, dim=1) for key, values in self.record.items()}

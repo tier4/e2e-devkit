@@ -11,7 +11,7 @@ route-start and green-wait gates of list building, and the catalog's `frac_stopp
 
 A quantity that is not "the ego is stopped" keeps its own value and says why beside it:
 
-- a regime of a controller model (`PlacedTrackingExecutor.slow_mps`);
+- a regime of a controller model (`PlacedTracking.slow_mps`);
 - a threshold that mirrors an Autoware node parameter (`drivers/controllers/longitudinal.py`);
 - a speed read off a tracked box, which carries the tracker's jitter (`AVOIDED_OBJECT_STANDING_MPS`,
   `GREEN_WAIT_DEPARTING_MPS`);

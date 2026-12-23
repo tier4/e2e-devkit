@@ -110,7 +110,7 @@ known_first_party = ["e2e_devkit"]
 # ROS imports are supplied by a sourced ROS workspace, not PyPI. The extras'
 # packages are imported through `require_extra`, which deptry does not follow.
 # PyTorch imports filelock, whose minimum version includes security fixes.
-per_rule_ignores = { DEP001 = ["ament_index_python", "rosbag2_py", "rclpy", "t4scene_generation"], DEP002 = ["mypy", "pytest", "ruff", "pytorch-lightning", "tdigest", "av", "filelock", "carla-driver-interface"] }
+per_rule_ignores = { DEP001 = ["autoware_adapi_v1_msgs", "autoware_control_msgs", "autoware_testing", "autoware_vehicle_msgs", "t4scene_ros", "ament_index_python", "rosbag2_py", "rclpy", "t4scene_generation"], DEP002 = ["mypy", "pytest", "ruff", "pytorch-lightning", "tdigest", "av", "filelock", "carla-driver-interface"] }
 package_module_name_map = { simple-lanelet2 = ["lanelet2", "autoware_lanelet2_extension_python"], pillow = ["PIL"] }
 
 [tool.ruff]

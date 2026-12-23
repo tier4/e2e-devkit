@@ -32,8 +32,8 @@ def _render_rollouts(
     import torch
 
     from e2e_devkit.data.t4.source import SceneSource
-    from e2e_devkit.evaluation.closed_loop.segments import event_onsets
     from e2e_devkit.evaluation.closed_loop.traces import read_trace
+    from e2e_devkit.evaluation.evaluators.batched_replay.segments import event_onsets
     from e2e_devkit.viz.render.views import rollout_bev
 
     if args.view != "bev" or args.prediction or args.output.suffix.lower() != ".mp4":

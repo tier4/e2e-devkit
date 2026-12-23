@@ -10,12 +10,12 @@ import torch.nn.functional as F
 
 from e2e_devkit.common.timestamps import s_to_ns
 from e2e_devkit.data.standstill import STANDSTILL_MPS
-from e2e_devkit.evaluation.closed_loop.turn_interval import (
+from e2e_devkit.evaluation.contacts.collisions import ContactKind
+from e2e_devkit.evaluation.evaluators.batched_replay.turn_interval import (
     IntervalRow,
     episode_rows,
     min_interval_frames,
 )
-from e2e_devkit.evaluation.contacts.collisions import ContactKind
 from e2e_devkit.geometry.angles import cos_sin_to_yaw, wrap_angle
 from e2e_devkit.geometry.polylines import arc_at_projection, arc_lengths
 from e2e_devkit.sim.batched.metrics import NEAR_MISS_M

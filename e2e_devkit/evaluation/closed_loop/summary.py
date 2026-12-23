@@ -1,40 +1,25 @@
-"""The batched replay judge's segment rows, pass rules and pooled summaries.
+"""Pass rules and pooled summaries for batched replay.
 
-It builds one row and one t-digest sidecar per rollout, a pass verdict per row under a pass
-condition, and the group summary and the `all` totals of many rows (`summary.json`)."""
+Each rollout contributes a segment row and a clearance digest sidecar. The pass rules give each
+row a verdict. The rows and sidecars feed the group summaries and the `all` totals in `summary.json`.
+"""
 
 from __future__ import annotations
 
 import math
-import random
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import torch
 
-from e2e_devkit.common.extras import require_extra
 from e2e_devkit.common.validation import require_float, require_int, require_mapping
-from e2e_devkit.data.standstill import STANDSTILL_MPS
-from e2e_devkit.evaluation.closed_loop.segments import (
+from e2e_devkit.evaluation.contacts.collisions import ContactKind
+from e2e_devkit.evaluation.evaluators.batched_replay.segments import (
     GT_DIFF_BIN,
     NEAR_MISS_M,
     STRONG_BRAKE_MPS2,
-    comfort_block,
-    segment_rows,
 )
-from e2e_devkit.evaluation.closed_loop.turn_interval import interval_stats
-from e2e_devkit.evaluation.contacts.collisions import ContactKind
-from e2e_devkit.sim.batched.simulator import TERMINATIONS
-
-if TYPE_CHECKING:
-    from tdigest import TDigest
-    from tdigest.tdigest import Centroid
-
-else:
-    TDigest = require_extra("tdigest").TDigest
-    Centroid = require_extra("tdigest.tdigest").Centroid
+from e2e_devkit.evaluation.evaluators.batched_replay.turn_interval import interval_stats
 
 
 @dataclass(frozen=True)
@@ -59,7 +44,6 @@ PASS_CHECKS = (
     "goal_reach",
     "snap",
 )
-DIGEST_SEED = 20260731
 GT_SPEED_SERIES = (
     "slow",
     "fast",
@@ -67,42 +51,6 @@ GT_SPEED_SERIES = (
     "harsh_brake",
     "gentle_accel",
     "gentle_brake",
-)
-ROW_FLAT = (
-    "n_steps_run",
-    "terminated",
-    "route_completion",
-    "mean_gt_deviation_m",
-    "gt_deviation_unmeasured_rate",
-    "progress_m",
-)
-ROW_BLOCKS = (
-    "object",
-    "contact",
-    "road_border",
-    "red_light_violation",
-    "strong_brake",
-    "gt_speed",
-    "turn_indicator",
-    "reproducer",
-)
-BLOCK_KEYS = {
-    "object": (
-        "miss_thresh_m",
-        "miss_steps",
-        "miss_count",
-        "clearance_min_m",
-        "clearance_mean_m",
-        "clearance_p5_m",
-        "clearance_finite_steps",
-    ),
-    "strong_brake": ("thresh_mps2", "strongest_mps2", "steps", "count"),
-}
-BLOCK_KEYS["road_border"] = (
-    "miss_thresh_m",
-    "collision_steps",
-    "collision_count",
-    *BLOCK_KEYS["object"][1:],
 )
 
 
@@ -117,72 +65,6 @@ def passes(row: dict, condition: dict) -> bool:
         "snap": row["reproducer"]["snap_count"] > 0,
     }
     return not any(condition[check] and failed[check] for check in PASS_CHECKS)
-
-
-class _Digest(TDigest):
-    """A t-digest whose ties between nearest centroids are broken by its own random generator.
-
-    The generator is ``random.Random(DIGEST_SEED)``, not the global ``random`` state the library
-    draws from, so the same samples always give the same digest, in any thread.
-    """
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.rng = random.Random(DIGEST_SEED)
-
-    def update(self, x: float, w: float = 1) -> None:
-        """The library's `update`, drawing from `self.rng`."""
-        self.n += w
-        if len(self) == 0:
-            self._add_centroid(Centroid(x, w))
-            return
-        nearest = self._find_closest_centroids(x)
-        while nearest and w > 0:
-            j = self.rng.randrange(len(nearest))
-            c_j = nearest[j]
-            threshold = self._threshold(self._compute_centroid_quantile(c_j))
-            if c_j.count + w > threshold:
-                nearest.pop(j)
-                continue
-            delta_w = min(threshold - c_j.count, w)
-            self._update_centroid(c_j, x, delta_w)
-            w -= delta_w
-            nearest.pop(j)
-        if w > 0:
-            self._add_centroid(Centroid(x, w))
-        if len(self) > self.K / self.delta:
-            self.compress()
-
-    def compress(self) -> None:
-        """The library's `compress`, on a digest sharing `self.rng`.
-
-        The centroids are re-inserted in a pseudo-random order that steps through them by a number
-        coprime to their count.
-        """
-        merged = _Digest(self.delta, self.K)
-        merged.rng = self.rng
-        centroids = list(self.C.values())  # type: ignore[has-type]
-        count = len(centroids)
-        while count:
-            step = int(self.rng.random() * count)
-            if math.gcd(step, count) == 1:
-                break
-        for i in range(1, count + 1):
-            centroid = centroids[i * step % count]
-            merged.update(centroid.mean, centroid.count)
-        self.C = merged.C  # type: ignore[has-type]
-
-
-def digest(values: np.ndarray) -> dict | None:
-    """A serialized t-digest of the finite `values`, None without any."""
-    finite = np.asarray(values, dtype=np.float64)
-    finite = finite[np.isfinite(finite)]
-    if not finite.size:
-        return None
-    built = _Digest()
-    built.batch_update(finite.tolist())
-    built.compress()
-    return built.to_dict()
 
 
 def validate_clearance_digests(rows: Sequence[dict], sidecars: Sequence[dict]) -> None:
@@ -234,60 +116,6 @@ def merged_percentile(digests: list[dict], percentile: float) -> float:
     means, weights = means[first], np.add.reduceat(weights, first)
     midranks = np.cumsum(weights) - weights / 2
     return float(np.interp(float(percentile) / 100 * weights.sum(), midranks, means))
-
-
-def closed_loop_rows(
-    jobs: list, results: dict[str, torch.Tensor], dt: float
-) -> tuple[list[dict], list[dict]]:
-    """The segment row of every job and the t-digest sidecar of its clearances.
-
-    The rows are in the closed-loop evaluation's key order. The sidecar digests the object and
-    road-border clearances.
-    """
-    results = {
-        key: value.cpu() for key, value in results.items()
-    }  # the judge's tensors are on the host
-    rows = segment_rows(results, TERMINATIONS, dt)
-    live = results["active"]
-    clearances = {
-        "object": results["clearance_m"].cpu(),
-        "road_border": results["border_m"].cpu(),
-    }
-    comfort = comfort_block(results, dt)
-    out, sidecars = [], []
-    for index, (job, metrics) in enumerate(zip(jobs, rows, strict=True)):
-        entry: Route = job.entry
-        frames = int(results["frame_counts"][index])
-        row = {
-            "route": entry.route_id,
-            **entry.extra,
-            "perception_mode": entry.perception_mode,
-            "frames": frames,
-        }
-        row.update({key: metrics[key] for key in ROW_FLAT})
-        for name in ROW_BLOCKS:
-            block = metrics[name]
-            keys = BLOCK_KEYS.get(name, tuple(block))
-            row[name] = {key: block[key] for key in keys}
-        if comfort is not None:
-            row["comfort"] = {key: value[index].item() for key, value in comfort.items()}
-            recorded = results["route_speeds"][index, :frames]
-            if (
-                entry.perception_mode == "replayer"
-                and results["speed"][index, 0].abs() <= STANDSTILL_MPS
-                and recorded[0] <= STANDSTILL_MPS
-                and (recorded > STANDSTILL_MPS).any()
-            ):
-                row["did_not_depart"] = row["comfort"]["max_speed_mps"] <= STANDSTILL_MPS
-        side: dict[str, Any] = {"route": entry.route_id}
-        for name, values in clearances.items():
-            series = values[index][live[index]].to(torch.float32).numpy()
-            built = digest(series)
-            if built is not None:
-                side[name] = built
-        out.append(row)
-        sidecars.append(side)
-    return out, sidecars
 
 
 def _family(

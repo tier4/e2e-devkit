@@ -7,7 +7,7 @@ import random
 import numpy as np
 
 from e2e_devkit.common.timestamps import s_to_ns
-from e2e_devkit.evaluation.closed_loop.turn_interval import (
+from e2e_devkit.evaluation.evaluators.batched_replay.turn_interval import (
     episode_rows,
     interval_stats,
     min_interval_frames,

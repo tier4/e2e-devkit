@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 from t4scene import PlanningOutput, T4Scene
 from t4scene.requirements import SceneRequirements
 
-from e2e_devkit.common.validation import require_int, require_mapping, require_text
+from e2e_devkit.common.validation import require_int, require_text
 from e2e_devkit.data.scene_fields import requested_fields
 
 from .evaluator import EvaluatorResult, PlannerOutputRequirements
@@ -48,7 +48,9 @@ class SimulationContext:
             value = getattr(self, name)
             if value is not None:
                 require_text(value, name, allow_empty=name == "error_message")
-        for key in require_mapping(self.facts, "facts"):
+        if not isinstance(self.facts, Mapping):
+            raise ValueError("facts must be a mapping")
+        for key in self.facts:
             require_text(key, "fact name")
 
     def metadata(self) -> dict[str, Any]:

@@ -1,4 +1,4 @@
-"""Plan publication and external executor contracts on the replay simulator."""
+"""Plan publication and external tracking contracts on the replay simulator."""
 
 import threading
 import time
@@ -8,9 +8,9 @@ import pytest
 import torch
 
 from e2e_devkit.data.plans import PLAN_WIDTH, published_plans
-from e2e_devkit.sim.batched.executors import Executed, ExecutorSpec, PlacedTrackingExecutor
 from e2e_devkit.sim.batched.simulator import BatchedReplaySimulator, SimulatorConfig
 from e2e_devkit.sim.batched.storage import FrameStore
+from e2e_devkit.sim.batched.tracking import Executed, PlacedTracking
 from tests.fixtures.closed_loop import (
     SLOT_GROUPS,
     sim_episodes,
@@ -24,7 +24,7 @@ WHEEL_BASE = 2.8
 STEERING, YAW_RATE = 0.03, 0.07
 
 
-class RecordingExecutor(PlacedTrackingExecutor):
+class RecordingTracking(PlacedTracking):
     """Report explicit wheel feedback while the simulator scores the previous tick."""
 
     concurrent = True
@@ -39,8 +39,8 @@ class RecordingExecutor(PlacedTrackingExecutor):
     def build():
         return {"controller": "abc123", "vehicle_model": "def456"}
 
-    def execute(self, *args, **kwargs):
-        step = super().execute(*args, **kwargs)
+    def advance(self, *args, **kwargs):
+        step = super().advance(*args, **kwargs)
         time.sleep(self.delay)
         self.finished.set()
         return Executed(
@@ -51,19 +51,8 @@ class RecordingExecutor(PlacedTrackingExecutor):
         )
 
 
-def _executor(delay=0.0):
-    return ExecutorSpec(f"{__name__}:RecordingExecutor", {"delay": delay})(_vehicle(WHEEL_BASE))
-
-
-def test_executor_spec_records_the_external_build_only():
-    assert ExecutorSpec().build() == {}
-    assert ExecutorSpec("pure_pursuit").build() == {}
-    assert ExecutorSpec(f"{__name__}:RecordingExecutor").build() == {
-        "controller": "abc123",
-        "vehicle_model": "def456",
-    }
-    with pytest.raises(TypeError, match="ExternalExecutor"):
-        ExecutorSpec("builtins:str").build()
+def _tracking(delay=0.0):
+    return RecordingTracking(_vehicle(WHEEL_BASE), delay)
 
 
 def _vehicle(*wheel_bases: float) -> torch.Tensor:
@@ -95,12 +84,12 @@ def test_published_plans_accelerate_by_forward_difference_and_end_with_zero_acce
     )
 
 
-def _simulator(executor) -> BatchedReplaySimulator:
+def _simulator(tracking) -> BatchedReplaySimulator:
     route = sim_route(40, 0)
     frames = {key: torch.as_tensor(value)[None] for key, value in sim_frames(route).items()}
     store = FrameStore(frames, slot_groups=SLOT_GROUPS)
     return BatchedReplaySimulator(
-        sim_episodes(store, route, 40, max_steps=30), executor, SimulatorConfig()
+        sim_episodes(store, route, 40, max_steps=30), tracking, SimulatorConfig()
     )
 
 
@@ -121,20 +110,20 @@ def _roll(sim: BatchedReplaySimulator, ticks: int = 6):
     return out
 
 
-def test_the_simulator_takes_the_steering_and_yaw_rate_the_executor_reports():
-    sim = _simulator(_executor())
+def test_the_simulator_takes_the_steering_and_yaw_rate_the_tracking_reports():
+    sim = _simulator(_tracking())
     out = _roll(sim, 3)
     assert out[-1][2].item() == pytest.approx(STEERING)
     assert out[-1][3].item() == pytest.approx(YAW_RATE)
-    kinematic = _simulator(ExecutorSpec("placed")(_vehicle(WHEEL_BASE)))
+    kinematic = _simulator(PlacedTracking())
     assert _roll(kinematic, 3)[-1][2].item() != pytest.approx(STEERING)
 
 
-def test_a_concurrent_executor_gives_the_results_of_a_sequential_one():
-    class Sequential(RecordingExecutor):
+def test_a_concurrent_tracking_gives_the_results_of_a_sequential_one():
+    class Sequential(RecordingTracking):
         concurrent = False
 
-    concurrent = _simulator(_executor())
+    concurrent = _simulator(_tracking())
     sequential = _simulator(Sequential(vehicle=_vehicle(WHEEL_BASE)))
     assert concurrent.executing is not None and sequential.executing is None
     for a, b in zip(_roll(concurrent), _roll(sequential), strict=True):
@@ -145,7 +134,7 @@ def test_a_concurrent_executor_gives_the_results_of_a_sequential_one():
 
 
 def test_the_native_step_finishes_before_an_exception_of_the_recording_leaves():
-    sim = _simulator(_executor(delay=0.3))
+    sim = _simulator(_tracking(delay=0.3))
     step = sim.reset()
 
     def failing(active, predicted):
@@ -155,11 +144,11 @@ def test_the_native_step_finishes_before_an_exception_of_the_recording_leaves():
     rows = torch.nonzero(step.replan).flatten()
     with pytest.raises(RuntimeError, match="observers failed"):
         sim.step(sim_forward_plans(rows), None)
-    assert RecordingExecutor.finished.is_set()
+    assert RecordingTracking.finished.is_set()
 
 
 def test_the_simulator_refuses_plans_without_the_published_columns():
-    sim = _simulator(ExecutorSpec("placed")(_vehicle(WHEEL_BASE)))
+    sim = _simulator(PlacedTracking())
     step = sim.reset()
     rows = torch.nonzero(step.replan).flatten()
     with pytest.raises(ValueError, match="7 columns"):
@@ -243,7 +232,7 @@ def test_publication_respects_source_precision_and_mixed_batch_order(device):
     ],
 )
 def test_placed_keeps_the_original_low_speed_decision(device, dtype, period_ns, x):
-    """Rounding the interpolated one-second displacement can switch the placed executor."""
+    """Rounding the interpolated one-second displacement can switch the placed tracking."""
     from t4scene import PlanningOutput
 
     from e2e_devkit.data.plans import published_predictions
@@ -254,7 +243,7 @@ def test_placed_keeps_the_original_low_speed_decision(device, dtype, period_ns, 
         [PlanningOutput(0, period_ns, poses)], 100_000_000, torch.device(device)
     )
     history = torch.tensor([[[-0.1, 0, 1, 0], [0, 0, 1, 0]]], dtype=torch.float64, device=device)
-    result = PlacedTrackingExecutor().execute(
+    result = PlacedTracking().advance(
         pose=history[:, -1],
         speed=history.new_ones(1),
         plan=plan[..., :4],

@@ -9,8 +9,14 @@ import numpy as np
 import pytest
 import torch
 
+from e2e_devkit.evaluation.closed_loop.job import closed_loop_rows
 from e2e_devkit.evaluation.closed_loop.judging import judge_rollout
-from e2e_devkit.evaluation.closed_loop.segments import (
+from e2e_devkit.evaluation.closed_loop.summary import (
+    PASS_CHECKS,
+    Route,
+    passes,
+)
+from e2e_devkit.evaluation.evaluators.batched_replay.segments import (
     clearance_block,
     driven_distance,
     event_onsets,
@@ -22,13 +28,6 @@ from e2e_devkit.evaluation.closed_loop.segments import (
     strong_brake_block,
     turn_indicator_block,
 )
-from e2e_devkit.evaluation.closed_loop.summary import (
-    PASS_CHECKS,
-    Route,
-    closed_loop_rows,
-    passes,
-)
-from e2e_devkit.sim.batched.executors import PlacedTrackingExecutor
 from e2e_devkit.sim.batched.metrics import (
     NEAR_MISS_M,
     Clearances,
@@ -41,6 +40,7 @@ from e2e_devkit.sim.batched.simulator import (
     SimulatorConfig,
 )
 from e2e_devkit.sim.batched.storage import FrameStore
+from e2e_devkit.sim.batched.tracking import PlacedTracking
 from tests.fixtures.borders import no_borders, polyline_borders
 from tests.fixtures.closed_loop import (
     SLOT_GROUPS,
@@ -266,7 +266,7 @@ def _segment_row(heading_cos: float = 1.0, max_steps: int = 200) -> tuple[dict, 
     )
     sim = BatchedReplaySimulator(
         sim_episodes(store, route, 40, max_steps),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(replan_steps=5),
         [
             Clearances(no_borders(), NEAR_MISS_M),
@@ -361,6 +361,31 @@ def native():
     return SimpleNamespace(jobs=jobs, results=results)
 
 
+def test_recorded_replay_requires_a_valid_perception_mode(native):
+    """A missing or unknown mode cannot be interpreted as assisted replay."""
+    from e2e_devkit.evaluation.base.episode_evaluator import (
+        EpisodeEvaluatorInput,
+        SimulationContext,
+    )
+    from e2e_devkit.evaluation.evaluators.batched_replay import (
+        BatchedReplayEvaluator,
+        ReplayFacts,
+    )
+
+    facts = dict(ReplayFacts.rows(native.results, 0.1, ["replayer"])[0])
+    evaluator = BatchedReplayEvaluator()
+    for mode in (None, "unknown"):
+        if mode is None:
+            del facts["perception_mode"]
+        else:
+            facts["perception_mode"] = mode
+        inputs = EpisodeEvaluatorInput(
+            simulation_context=SimulationContext(simulator="batched_replay", facts=facts)
+        )
+        with pytest.raises(ValueError, match="perception_mode"):
+            evaluator.evaluate_episode(inputs)
+
+
 def test_rows_follow_the_jobs_and_a_condition_passes_them(native):
     rows, sidecars = closed_loop_rows(native.jobs, native.results, 0.1)
     assert [row["route"] for row in rows] == [job.entry.route_id for job in native.jobs]
@@ -398,7 +423,7 @@ def test_a_digest_matches_the_library_seeded_globally_and_leaves_the_global_rand
     import numpy as np
     from tdigest import TDigest
 
-    from e2e_devkit.evaluation.closed_loop.summary import DIGEST_SEED, digest
+    from e2e_devkit.evaluation.evaluators.batched_replay.clearance import DIGEST_SEED, digest
 
     values = np.random.default_rng(3).integers(0, 40, 3000) / 4.0
     random.seed(7)
@@ -414,7 +439,8 @@ def test_a_digest_matches_the_library_seeded_globally_and_leaves_the_global_rand
 
 def test_the_pooled_percentile_is_within_the_digest_error_of_the_exact_one() -> None:
     pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
-    from e2e_devkit.evaluation.closed_loop.summary import digest, merged_percentile
+    from e2e_devkit.evaluation.closed_loop.summary import merged_percentile
+    from e2e_devkit.evaluation.evaluators.batched_replay.clearance import digest
 
     rng = np.random.default_rng(0)
     samples = [
@@ -432,7 +458,8 @@ def test_the_pooled_percentile_is_within_the_digest_error_of_the_exact_one() -> 
 
 def test_the_pooled_percentile_of_no_or_one_centroid() -> None:
     pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
-    from e2e_devkit.evaluation.closed_loop.summary import digest, merged_percentile
+    from e2e_devkit.evaluation.closed_loop.summary import merged_percentile
+    from e2e_devkit.evaluation.evaluators.batched_replay.clearance import digest
 
     assert merged_percentile([], 5) == math.inf
     assert merged_percentile([{"centroids": []}], 5) == math.inf
@@ -466,7 +493,8 @@ def test_the_pooled_percentile_does_not_depend_on_the_order_of_the_digests() -> 
 
 def test_the_pooled_percentile_of_repeated_values_is_stable_under_shuffles() -> None:
     pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
-    from e2e_devkit.evaluation.closed_loop.summary import digest, merged_percentile
+    from e2e_devkit.evaluation.closed_loop.summary import merged_percentile
+    from e2e_devkit.evaluation.evaluators.batched_replay.clearance import digest
 
     rng = np.random.default_rng(1)
     samples = [rng.integers(0, 6, rng.integers(20, 400)).astype(np.float64) for _ in range(60)]

@@ -4,6 +4,7 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- Pair a controller with a vehicle model and score live or recorded batched replay.
 - Run closed-loop CARLA scenarios with a planner and an optional controller.
 - Install the T4Scene Python SDK from PyPI.
 

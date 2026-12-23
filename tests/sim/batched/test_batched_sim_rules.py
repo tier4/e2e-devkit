@@ -11,7 +11,6 @@ import torch
 
 from e2e_devkit.data.plans import published_plans
 from e2e_devkit.geometry.transforms import pose_to_local
-from e2e_devkit.sim.batched.executors import Executed, PlacedTrackingExecutor
 from e2e_devkit.sim.batched.frames import FrameSelectorConfig, PoseKeyedFrameSelector
 from e2e_devkit.sim.batched.metrics import NEAR_MISS_M, Clearances, ObservedTick, ServedAgents
 from e2e_devkit.sim.batched.poses import recenter, recorded_path_deviation
@@ -25,6 +24,7 @@ from e2e_devkit.sim.batched.simulator import (
     SimulatorConfig,
 )
 from e2e_devkit.sim.batched.storage import FrameStore
+from e2e_devkit.sim.batched.tracking import Executed, PlacedTracking
 from e2e_devkit.sim.kinematics import steering_angle
 from tests.fixtures.borders import no_borders, polyline_borders
 from tests.fixtures.closed_loop import (
@@ -58,7 +58,7 @@ def test_padded_frames_are_never_served() -> None:
     """An ego standing at the origin of zero-padded frames is served recorded frames only."""
     route = sim_route(40, 20)
     sim = BatchedReplaySimulator(
-        sim_episodes(_store(route), route, 40), PlacedTrackingExecutor(), SimulatorConfig()
+        sim_episodes(_store(route), route, 40), PlacedTracking(), SimulatorConfig()
     )
     served = _run(sim, speed=0.0)[:100]
     assert max(served) < 40
@@ -68,7 +68,7 @@ def test_rows_that_ask_for_a_plan_must_get_one_each() -> None:
     """Stepping without plans, or with a different number of plans, raises."""
     route = sim_route(40, 0)
     sim = BatchedReplaySimulator(
-        sim_episodes(_store(route), route, 40), PlacedTrackingExecutor(), SimulatorConfig()
+        sim_episodes(_store(route), route, 40), PlacedTracking(), SimulatorConfig()
     )
     sim.reset()
     with pytest.raises(ValueError, match="asked for a plan"):
@@ -81,7 +81,7 @@ def test_a_simulator_runs_once() -> None:
     """A second reset raises instead of mixing two rollouts in the observers' records."""
     route = sim_route(40, 0)
     sim = BatchedReplaySimulator(
-        sim_episodes(_store(route), route, 40), PlacedTrackingExecutor(), SimulatorConfig()
+        sim_episodes(_store(route), route, 40), PlacedTracking(), SimulatorConfig()
     )
     sim.reset()
     with pytest.raises(RuntimeError, match="already ran"):
@@ -115,7 +115,7 @@ def test_tensors_outside_the_model_input_schema_are_rejected() -> None:
         slot_groups=SLOT_GROUPS,
     )
     sim = BatchedReplaySimulator(
-        sim_episodes(store, route, 40), PlacedTrackingExecutor(), SimulatorConfig()
+        sim_episodes(store, route, 40), PlacedTracking(), SimulatorConfig()
     )
     with pytest.raises(ValueError, match="model-input lanes"):
         sim.reset()
@@ -126,7 +126,7 @@ def test_a_declined_plan_keeps_the_current_one_and_asks_again_next_tick() -> Non
     route = sim_route(40, 0)
     sim = BatchedReplaySimulator(
         sim_episodes(_store(route), route, 40),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(replan_steps=4),
     )
     step = sim.reset()
@@ -175,7 +175,7 @@ def test_a_widened_search_lasts_while_the_ego_stays_stopped() -> None:
     route = sim_route(40, 0)
     sim = BatchedReplaySimulator(
         sim_episodes(_store(route), route, 40, max_steps=30),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(unstick_after=5, unstick_radius_mult=3.0, unstick_teleport_after=100),
     )
     nominal = SimulatorConfig().frames.search_radius_m
@@ -201,7 +201,7 @@ def test_a_goal_just_behind_the_start_ends_the_episode_only_after_the_lap() -> N
     store = FrameStore(frames, slot_groups=SLOT_GROUPS)
     sim = BatchedReplaySimulator(
         sim_episodes(store, route, count, max_steps=1000),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(),
     )
     step = sim.reset()
@@ -255,7 +255,7 @@ def test_frames_on_the_clock_play_on_while_the_ego_waits() -> None:
     route = sim_route(12, 0)
     sim = BatchedReplaySimulator(
         _on_clock(sim_episodes(_car_alongside(route), route, 12, max_steps=16)),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(
             frames_on_clock=True,
         ),
@@ -274,12 +274,12 @@ def test_frames_on_the_clock_end_at_the_goal_only_once_the_goal_frame_is_served(
     episodes = _on_clock(sim_episodes(_car_alongside(route), route, 12, max_steps=30))
     config = SimulatorConfig()
     on_clock = BatchedReplaySimulator(
-        episodes, PlacedTrackingExecutor(), replace(config, frames_on_clock=True)
+        episodes, PlacedTracking(), replace(config, frames_on_clock=True)
     )
     served, _ = _waiting_run(on_clock)
     assert served == list(range(12))
     assert int(on_clock.termination[0]) == GOAL
-    by_pose = BatchedReplaySimulator(episodes, PlacedTrackingExecutor(), config)
+    by_pose = BatchedReplaySimulator(episodes, PlacedTracking(), config)
     assert _waiting_run(by_pose)[0] == []
     assert int(by_pose.termination[0]) == GOAL
 
@@ -290,7 +290,7 @@ def test_frames_on_the_clock_keep_the_recording_cadence() -> None:
     route[:, 0] = np.arange(4) * 2.5
     sim = BatchedReplaySimulator(
         _on_clock(sim_episodes(_car_alongside(route), route, 4, max_steps=22), 0.5),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(
             frames_on_clock=True,
             frames=FrameSelectorConfig(frame_interval_s=0.5),
@@ -309,7 +309,7 @@ def test_frames_on_the_clock_follow_the_recorded_frame_times() -> None:
     times = torch.tensor([[0.0, 0.1, 0.2, 0.5, 0.6, 0.7]], dtype=torch.float64)
     sim = BatchedReplaySimulator(
         replace(sim_episodes(_store(route), route, 6, max_steps=9), frame_times_s=times),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(
             frames_on_clock=True,
         ),
@@ -329,7 +329,7 @@ def test_frames_on_the_clock_keep_time_with_single_precision_poses() -> None:
     )
     sim = BatchedReplaySimulator(
         episodes,
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(
             frames_on_clock=True,
         ),
@@ -348,7 +348,7 @@ def test_frames_on_the_clock_serve_each_frame_on_the_tick_nearest_its_time() -> 
     times[0, 7] = 0.66
     sim = BatchedReplaySimulator(
         replace(sim_episodes(_store(route), route, 8, max_steps=9), frame_times_s=times),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(
             frames_on_clock=True,
         ),
@@ -374,9 +374,7 @@ def test_frames_on_the_clock_need_finite_increasing_recorded_frame_times(
     episodes = sim_episodes(_store(route), route, 4)
     padded = torch.tensor([[*times, 0.0, 0.0]], dtype=torch.float64)
     episodes = replace(episodes, frame_times_s=padded)
-    sim = BatchedReplaySimulator(
-        episodes, PlacedTrackingExecutor(), SimulatorConfig(frames_on_clock=True)
-    )
+    sim = BatchedReplaySimulator(episodes, PlacedTracking(), SimulatorConfig(frames_on_clock=True))
     if message is None:
         sim.reset()
         return
@@ -389,7 +387,7 @@ def test_an_ego_waiting_far_behind_frames_on_the_clock_has_not_diverged() -> Non
     route = sim_route(400, 0)
     sim = BatchedReplaySimulator(
         _on_clock(sim_episodes(_store(route), route, 400, max_steps=300)),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(
             frames_on_clock=True,
             diverge_m=1.0,
@@ -417,7 +415,7 @@ def _pair(frames, route: np.ndarray) -> BatchedReplaySimulator:
     )
     config = SimulatorConfig(unstick_after=20, unstick_teleport_after=20, unstick_advance_m=60.0)
     return BatchedReplaySimulator(
-        episodes, PlacedTrackingExecutor(), config, [Clearances(no_borders(2), NEAR_MISS_M)]
+        episodes, PlacedTracking(), config, [Clearances(no_borders(2), NEAR_MISS_M)]
     )
 
 
@@ -499,14 +497,14 @@ def test_a_border_vertex_at_the_ego_origin_still_counts() -> None:
 
 
 class _PlaceOnPlan:
-    """A test executor that places every ego on its plan pose, sideways plans included, which the placed executor's forward-only ego would not follow."""
+    """A test tracking that places every ego on its plan pose, sideways plans included, which the placed tracking's forward-only ego would not follow."""
 
     def prepare(self, plan: torch.Tensor, dt: float) -> torch.Tensor:
         return plan
 
     concurrent = False
 
-    def execute(
+    def advance(
         self,
         pose,
         speed,
@@ -623,7 +621,7 @@ def test_an_ego_starts_left_of_its_recorded_pose_with_its_history() -> None:
     route = sim_route(40, 0)
     sim = BatchedReplaySimulator(
         sim_episodes(_store(route), route, 40),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         SimulatorConfig(),
         start_lateral_m=torch.tensor([0.5], dtype=torch.float64),
     )
@@ -668,7 +666,7 @@ def test_simulated_steering_pairs_the_tick_speed_with_its_yaw_rate() -> None:
     """Departing along an arc, each tick's steering is the one of the speed and yaw rate stored with that tick, as in the recorded history."""
     route = sim_route(40, 0)
     sim = BatchedReplaySimulator(
-        sim_episodes(_store(route), route, 40), PlacedTrackingExecutor(), SimulatorConfig()
+        sim_episodes(_store(route), route, 40), PlacedTracking(), SimulatorConfig()
     )
     step = sim.reset()
     arc = torch.arange(1, 81, dtype=torch.float32) * 0.5 / 50.0

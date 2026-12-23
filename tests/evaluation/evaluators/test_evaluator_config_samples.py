@@ -80,6 +80,7 @@ def test_every_builtin_says_whether_it_reads_the_recorded_ego_future():
     reading = {kind for kind in BUILTINS if reads_reference(kind)}
     assert all(type(reads_reference(kind)) is bool for kind in BUILTINS)
     assert reading == {
+        "batched_replay",
         "arrival",
         "stop_overshoot",
         "lane_change",
@@ -107,6 +108,7 @@ def test_every_episode_evaluator_says_whether_it_takes_a_device_setting():
                     build_evaluators(settings)
     episodes = [kind for kind in BUILTINS if issubclass(evaluator_class(kind), EpisodeEvaluator)]
     assert {kind for kind in episodes if not evaluator_class(kind).takes_device} == {
+        "batched_replay",
         "lead_departure",
         "simulation_health",
     }
@@ -116,6 +118,10 @@ def test_every_episode_evaluator_says_whether_it_takes_a_device_setting():
 def test_example_parameters_build_real_evaluator(path):
     _, options = entry(path)
     evaluator = next(iter(build_evaluators(dict([entry(path)])).values()))
+    if path.stem == "batched_replay":
+        assert evaluator.episode_requirements.simulation_context.simulator == "batched_replay"
+        assert evaluator.aggregate([]) == {}
+        return
     if path.stem == "simulation_health":
         assert evaluator.episode_requirements.simulation_context is not None
         assert evaluator.aggregate([])["completion_rate"] is None
@@ -184,14 +190,17 @@ def test_closed_loop_example_shows_every_key_the_job_takes():
     from e2e_devkit.evaluation.closed_loop.mining import LabelRules, MiningRules
     from e2e_devkit.evaluation.closed_loop.rollout import Perturbation
     from e2e_devkit.evaluation.runtime.inference_identity import inference_identity
-    from e2e_devkit.sim.batched.executors import ExecutorSpec
 
     job = yaml.safe_load((EXAMPLES / "closed_loop.yaml").read_text())
     # The sensors read are the Driver adapter's own, so the job has no sensors key.
     assert set(job) == CONFIG_KEYS
-    assert set(job["input"]) == INPUT_KEYS and set(job["simulator"]) == SIMULATOR_KEYS
+    assert set(job["input"]) == INPUT_KEYS and set(job["simulator"]) == SIMULATOR_KEYS - {
+        "control_mode",
+        "planner_latency_s",
+        "vehicle_model",
+    }
     assert inference_identity(job["driver"])["model_revision"] is None
-    assert ExecutorSpec(**job["executor"]).name == "placed"
+    assert job["simulator"]["tracking"]["name"] == "placed"
     assert [Perturbation(**p) for p in job["perturbations"]] == [Perturbation()]
     assert PassRules.read(job["pass_conditions"]).default["red_light_violation"] is False
     assert MiningRules.read(job["mining"]) == MiningRules(label=LabelRules())

@@ -11,7 +11,6 @@ import torch
 from e2e_devkit.data.plans import published_plans
 from e2e_devkit.geometry.polylines import arc_lengths
 from e2e_devkit.geometry.transforms import pose_to_local
-from e2e_devkit.sim.batched.executors import PlacedTrackingExecutor
 from e2e_devkit.sim.batched.poses import recorded_ground_match, recorded_path_deviation
 from e2e_devkit.sim.batched.simulator import (
     GROUND_REACH_MPS,
@@ -19,6 +18,7 @@ from e2e_devkit.sim.batched.simulator import (
     BatchedReplaySimulator,
 )
 from e2e_devkit.sim.batched.storage import FrameStore
+from e2e_devkit.sim.batched.tracking import PlacedTracking
 from tests.fixtures.closed_loop import (
     SLOT_GROUPS,
     route_poses,
@@ -56,7 +56,7 @@ def _sim(route: np.ndarray, start_lateral_m: float = 0.0) -> BatchedReplaySimula
     frames = {key: torch.as_tensor(value)[None] for key, value in sim_frames(route).items()}
     return BatchedReplaySimulator(
         sim_episodes(FrameStore(frames, slot_groups=SLOT_GROUPS), route, len(route), max_steps=800),
-        PlacedTrackingExecutor(),
+        PlacedTracking(),
         CLOCK,
         start_lateral_m=torch.tensor([start_lateral_m], dtype=torch.float64),
     )

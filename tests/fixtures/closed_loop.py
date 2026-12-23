@@ -167,8 +167,8 @@ def route_poses(route) -> torch.Tensor:
     return xy_yaw_to_xy_cos_sin(torch.as_tensor(np.asarray(route, dtype=np.float64)))
 
 
-def step_executor(executor, pose, speed, plan, plan_step, history, dt):
-    """The next pose and speed after one tick of `executor`.
+def step_tracking(tracking, pose, speed, plan, plan_step, history, dt):
+    """The next pose and speed after one tick of `tracking`.
 
     The motion columns and the speed and steering histories are zero, and every row is active.
     """
@@ -176,7 +176,7 @@ def step_executor(executor, pose, speed, plan, plan_step, history, dt):
     motion = plan.new_zeros(*plan.shape[:2], 3)
     zeros = plan.new_zeros(rows, history.shape[1])
     active = torch.ones(rows, dtype=torch.bool, device=pose.device)
-    return executor.execute(
+    return tracking.advance(
         pose, speed, plan, motion, plan_step, history, zeros, zeros, active, dt
     )[:2]
 

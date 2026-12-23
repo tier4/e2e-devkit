@@ -1,4 +1,4 @@
-"""PlacedTrackingExecutor: a moving ego is placed on a plan pose ahead of it, a slow one moves by the plan's mean step over its next second, and with no ego moves backwards or sideways."""
+"""PlacedTracking: a moving ego is placed on a plan pose ahead of it, a slow one moves by the plan's mean step over its next second, and with no ego moves backwards or sideways."""
 
 import math
 
@@ -7,8 +7,8 @@ import torch
 
 from e2e_devkit.geometry.angles import cos_sin_to_yaw, turn, yaw_to_cos_sin
 from e2e_devkit.geometry.transforms import pose_to_local, pose_to_world, rotate
-from e2e_devkit.sim.batched.executors import PlacedTrackingExecutor
-from tests.fixtures.closed_loop import step_executor
+from e2e_devkit.sim.batched.tracking import PlacedTracking
+from tests.fixtures.closed_loop import step_tracking
 
 YAW = 0.5
 EGO = torch.tensor([10.0, 5.0, math.cos(YAW), math.sin(YAW)], dtype=torch.float64)
@@ -39,8 +39,8 @@ def _history(moved: float) -> torch.Tensor:
 
 
 def _execute(plan: torch.Tensor, moved: float) -> tuple[torch.Tensor, torch.Tensor]:
-    pose, speed = step_executor(
-        PlacedTrackingExecutor(),
+    pose, speed = step_tracking(
+        PlacedTracking(),
         EGO[None],
         torch.zeros(1, dtype=torch.float64),
         plan[None],
@@ -97,8 +97,8 @@ def test_a_moving_ego_is_placed_on_a_plan_pose_ahead() -> None:
 
 def test_a_standing_ego_at_the_plan_end_stays() -> None:
     plan = _plan((0.014, 0.0), 0.005)
-    pose, _ = step_executor(
-        PlacedTrackingExecutor(),
+    pose, _ = step_tracking(
+        PlacedTracking(),
         EGO[None],
         torch.zeros(1, dtype=torch.float64),
         plan[None],
@@ -117,14 +117,14 @@ def _ahead_of(pose: torch.Tensor, distances: torch.Tensor, heading: torch.Tensor
 
 def _replan_standing() -> torch.Tensor:
     """150 ticks replanned every tick with a stop plan that starts 1 cm ahead of the ego, creeps 1 mm a tick and points 0.5 deg to its left; the ego's last pose."""
-    executor = PlacedTrackingExecutor()
+    tracking = PlacedTracking()
     pose, history = EGO[None].clone(), _history(0.0).clone()
     k = torch.arange(80, dtype=torch.float64)
     left = yaw_to_cos_sin(torch.tensor(math.radians(0.5), dtype=torch.float64))
     for _ in range(150):
         plan = _ahead_of(pose[0], 0.01 + 0.001 * k, rotate(pose[0, 2:4], left))[None]
-        pose, _ = step_executor(
-            executor,
+        pose, _ = step_tracking(
+            tracking,
             pose,
             torch.zeros(1, dtype=torch.float64),
             plan,
@@ -148,8 +148,8 @@ def test_a_batch_moves_each_ego_as_it_would_alone() -> None:
     plans = torch.stack([CASES[n][0] for n in names])
     histories = torch.cat([_history(CASES[n][1]) for n in names])
     zeros = torch.zeros(len(names), dtype=torch.float64)
-    poses, speeds = step_executor(
-        PlacedTrackingExecutor(),
+    poses, speeds = step_tracking(
+        PlacedTracking(),
         EGO.expand(len(names), 4),
         zeros,
         plans,
@@ -166,13 +166,13 @@ def test_a_batch_moves_each_ego_as_it_would_alone() -> None:
 @pytest.mark.parametrize("offset", [0.01, 0.019, 0.021, 0.03, 0.04])
 def test_a_moving_ego_given_stop_plans_ahead_stops(offset: float) -> None:
     """From 0.5 m/s, a stop plan every tick that starts `offset` ahead of the ego: the ego stops instead of moving by the offset each replan."""
-    executor = PlacedTrackingExecutor()
+    tracking = PlacedTracking()
     pose, history = EGO[None].clone(), _history(0.05).clone()
     for _ in range(50):
         distances = torch.full((80,), offset, dtype=torch.float64)
         plan = _ahead_of(pose[0], distances, pose[0, 2:4])[None]
-        pose, speed = step_executor(
-            executor,
+        pose, speed = step_tracking(
+            tracking,
             pose,
             torch.zeros(1, dtype=torch.float64),
             plan,

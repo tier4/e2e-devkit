@@ -1,11 +1,10 @@
-"""Batched ego executors that turn the active plan into the next ego state."""
+"""Direct trajectory playback and tensor tracking on the replay grid."""
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
-from pkgutil import resolve_name
-from typing import Any, Callable, ClassVar, Mapping, NamedTuple, Protocol
+from dataclasses import dataclass
+from typing import ClassVar, NamedTuple
 
 import torch
 
@@ -16,43 +15,12 @@ from e2e_devkit.geometry.transforms import rotate
 
 
 class Executed(NamedTuple):
-    """One executed tick: each ego's pose `(B, 4)` and speed `(B,)`, and from an executor with a vehicle model the steering tire angle `(B,)` and yaw rate `(B,)` it reports, None from the others."""
+    """One executed tick: each ego's pose `(B, 4)` and speed `(B,)`, and from a tracker with a vehicle model the steering tire angle `(B,)` and yaw rate `(B,)` it reports, None from the others."""
 
     pose: torch.Tensor
     speed: torch.Tensor
     steering: torch.Tensor | None
     yaw_rate: torch.Tensor | None
-
-
-class EgoExecutor(Protocol):
-    """Turns each ego's active world plan into its next pose and speed; poses are base_link `[x, y, cos, sin]`, a tick lasts `dt` seconds."""
-
-    concurrent: ClassVar[bool]
-    """Whether a tick runs mostly in native code without the GIL, so the simulator executes it on its own thread while the observers measure the tick."""
-
-    def prepare(self, plan: torch.Tensor, dt: float) -> torch.Tensor:
-        """Return the new world plans `(R, N, 4)` as the executor will follow them."""
-        ...
-
-    def execute(
-        self,
-        pose: torch.Tensor,
-        speed: torch.Tensor,
-        plan: torch.Tensor,
-        motion: torch.Tensor,
-        plan_step: torch.Tensor,
-        history: torch.Tensor,
-        history_speed: torch.Tensor,
-        history_steering: torch.Tensor,
-        active: torch.Tensor,
-        dt: float,
-    ) -> Executed:
-        """Return the tick executed by egos following the world plans `(B, N, 4)`, with their `[speed, acceleration, front wheel angle]` `motion` `(B, N, 3)`, at `plan_step` `(B,)`, with their realized poses `history` `(B, H, 4)`, speeds `history_speed` `(B, H)` and steering tire angles `history_steering` `(B, H)`; only the rows flagged in `active` `(B,)` still drive, and the others' outputs are discarded."""
-        ...
-
-    def restart(self, rows: torch.Tensor, vehicle: torch.Tensor) -> None:
-        """Start the rows flagged in `rows` `(B,)` over on new routes of vehicles `vehicle` `(R, 5)` (`EgoShape` order: base_link_to_front, length, width, wheel_base, base_link_to_rear_axle), in row order."""
-        ...
 
 
 def _at(plan: torch.Tensor, step: torch.Tensor) -> torch.Tensor:
@@ -67,12 +35,12 @@ def _in_front(pose: torch.Tensor, xy: torch.Tensor) -> torch.Tensor:
 
 
 @dataclass(frozen=True)
-class PlacedTrackingExecutor:
+class PlacedTracking:
     """Perfect tracking that places the ego on the plan's pose of every tick since the plan was made.
 
     The speed is that of the net forward motion over a window of `half_window` ticks either side.
 
-    A diffusion planner's plan starts a few cm off the ego, behind or ahead, and placing the ego on
+    A predicted trajectory can start a few cm off the ego, behind or ahead, and placing the ego on
     it moves the ego by that offset on every replan: a stopped ego creeps forwards or backwards, and
     a moving one can be pulled backwards. The ego therefore never moves backwards, nor more than
     45 deg off its heading:
@@ -93,14 +61,10 @@ class PlacedTrackingExecutor:
     slow_mps: float = 0.2
     """The speed under which the plan's offset from the ego, a few cm, outweighs the plan's own motion, so the ego follows the plan's mean step instead of its pose.
 
-    This is a regime of this executor, not the devkit's `STANDSTILL_MPS`.
+    This tracking mode uses `slow_mps` independently of the devkit's `STANDSTILL_MPS`.
     """
 
-    def prepare(self, plan: torch.Tensor, dt: float) -> torch.Tensor:
-        """Return the new world plans `(R, N, 4)` unchanged."""
-        return plan
-
-    def execute(
+    def advance(
         self,
         pose: torch.Tensor,
         speed: torch.Tensor,
@@ -159,12 +123,9 @@ class PlacedTrackingExecutor:
         speed = forward / ((min(self.half_window, history.shape[1]) + self.half_window) * dt)
         return Executed(placed, speed.clamp(min=0.0), None, None)
 
-    def restart(self, rows: torch.Tensor, vehicle: torch.Tensor) -> None:
-        """Nothing carries from tick to tick."""
-
 
 class RowState:
-    """Per-row tracker state that restarts an active row whenever its pose is not the one this executor returned for it last (a new episode, a teleport)."""
+    """Per-row tracker state that restarts an active row whenever its pose is not the one this tracking mode returned for it last (a new episode, a teleport)."""
 
     def __init__(self) -> None:
         self.returned: torch.Tensor | None = None
@@ -203,7 +164,7 @@ def _rear_axle_plan(plan: torch.Tensor, offset: torch.Tensor) -> torch.Tensor:
     return torch.cat((plan[..., :2] - offset[:, None, None] * plan[..., 2:4], plan[..., 2:4]), -1)
 
 
-class PurePursuitExecutor:
+class PurePursuitTracking:
     """A pure-pursuit car on a kinematic bicycle, after the deployed stack's lateral control and, optionally, its longitudinal control.
 
     Each tick the ego covers a length along the plan and turns by the arc of the pure-pursuit
@@ -252,10 +213,6 @@ class PurePursuitExecutor:
             len(vehicle), 0, dtype=torch.float64
         )  # the steering dead time, (B, ticks)
         self.fresh = torch.ones(len(vehicle), device=vehicle.device, dtype=torch.bool)
-
-    def prepare(self, plan: torch.Tensor, dt: float) -> torch.Tensor:
-        """Return the new world plans `(R, N, 4)` unchanged."""
-        return plan
 
     def restart(self, rows: torch.Tensor, vehicle: torch.Tensor) -> None:
         """Start the flagged rows over on `vehicle` `(R, 5)`: no carried curvature, steering command, acceleration or controller."""
@@ -315,7 +272,7 @@ class PurePursuitExecutor:
         self.speed_trace = trace
         return covered, speed
 
-    def execute(
+    def advance(
         self,
         pose: torch.Tensor,
         speed: torch.Tensor,
@@ -366,74 +323,3 @@ class PurePursuitExecutor:
         self.rows.record(next_pose, active)
         self.fresh = torch.zeros_like(active)
         return Executed(next_pose, new_speed, None, None)
-
-
-class ExternalExecutor(EgoExecutor, Protocol):
-    """An executor supplied by the application with build metadata for the run scope."""
-
-    def __init__(self, vehicle: torch.Tensor, **params: Any) -> None:
-        """Initialize a batch from its vehicles and application parameters."""
-        ...
-
-    @staticmethod
-    def build() -> dict[str, str]:
-        """Check runtime dependencies and identify the build before reading any rows."""
-        ...
-
-
-#: The realized poses the simulator itself reads each tick: the current one and the one before.
-SIMULATOR_HISTORY_FRAMES = 2
-
-
-ExecutorFactory = Callable[[torch.Tensor], EgoExecutor]
-"""Builds the ego executor of a batch from its rows' vehicles `(B, 5)` (`EgoShape` order)."""
-
-
-@dataclass(frozen=True)
-class ExecutorSpec:
-    """A built-in executor or a trusted module:class implementing ExternalExecutor."""
-
-    name: str = "placed"
-    params: Mapping[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if self.name not in ("placed", "pure_pursuit") and ":" not in self.name:
-            raise ValueError(
-                f"unknown executor {self.name!r}; expected placed, pure_pursuit or module:class"
-            )
-
-    @property
-    def history_frames(self) -> int:
-        """External executors receive the simulator's two frames of realized history."""
-        back = 0
-        if self.name == "placed":
-            back = self.params.get("half_window", PlacedTrackingExecutor.half_window)
-        return max(SIMULATOR_HISTORY_FRAMES, back)
-
-    def build(self) -> dict[str, str]:
-        """Record a plugin's build at job setup, before rollout starts."""
-        if ":" in self.name:
-            return self._external().build()
-        return {}
-
-    def _external(self) -> type[ExternalExecutor]:
-        """Resolve the same application class for preflight and batch construction."""
-        cls = resolve_name(self.name)
-        if (
-            not isinstance(cls, type)
-            or not isinstance(getattr(cls, "concurrent", None), bool)
-            or not all(
-                callable(getattr(cls, key, None))
-                for key in ("build", "prepare", "execute", "restart")
-            )
-        ):
-            raise TypeError(f"{self.name} must implement ExternalExecutor")
-        return cls
-
-    def __call__(self, vehicle: torch.Tensor) -> EgoExecutor:
-        """Create a new executor for this batch of vehicles."""
-        if self.name == "placed":
-            return PlacedTrackingExecutor(**self.params)
-        if self.name == "pure_pursuit":
-            return PurePursuitExecutor(vehicle, **self.params)
-        return self._external()(vehicle=vehicle, **self.params)
