@@ -1,6 +1,4 @@
-"""The grid lays pictures and clips out cell by cell.
-
-It draws labels, outlines, frames, and header and footer lines.
+"""The grid lays pictures and clips out cell by cell, with labels, outlines and header lines.
 
 The video tests need the ``ffmpeg`` and ``ffprobe`` binaries and skip without them.
 """
@@ -16,7 +14,7 @@ import numpy as np
 import pytest
 
 from e2e_devkit.viz.render import canvas
-from e2e_devkit.viz.render.grid import Cell, Frame, Text, grid, grid_video, wrap_text
+from e2e_devkit.viz.render.grid import Cell, Text, grid, grid_video, wrap_text
 from e2e_devkit.viz.render.style import Fill, Pen
 from e2e_devkit.viz.render.video import VideoWriter
 
@@ -55,7 +53,7 @@ def test_a_picture_is_fitted_into_its_cell_with_its_aspect_kept_and_centred_on_t
     assert tuple(page[35, 20]) == BLUE
 
 
-def test_rows_stack_and_outlines_and_frames_run_inside_their_cells():
+def test_rows_stack_and_an_outline_runs_inside_its_cell():
     cells = [
         [Cell(image=solid(RED, 30, 20)), Cell(image=solid(GREEN, 30, 20))],
         [
@@ -63,16 +61,10 @@ def test_rows_stack_and_outlines_and_frames_run_inside_their_cells():
             Cell(image=solid(RED, 30, 20), outline=Pen("#0000ff", 3)),
         ],
     ]
-    left_column = Frame(top=0, left=0, bottom=1, right=0, pen=Pen("#0000ff", 2))
-    page = np.asarray(grid(cells, [30, 30], [20, 20], frames=[left_column]))
+    page = np.asarray(grid(cells, [30, 30], [20, 20]))
     assert page.shape == (40, 60, 3)
-    # the frame is two pixels inside the left column's outer edge and does not cut between its rows
-    assert tuple(page[10, 1]) == BLUE
-    assert tuple(page[10, 2]) == RED
-    assert tuple(page[30, 28]) == BLUE
-    assert tuple(page[30, 27]) == GREEN
-    assert tuple(page[39, 15]) == BLUE
-    assert tuple(page[19, 15]) == RED
+    assert tuple(page[10, 1]) == RED
+    assert tuple(page[30, 1]) == GREEN
     # the outline is three pixels inside the bottom right cell
     assert tuple(page[30, 57]) == BLUE
     assert tuple(page[30, 56]) == RED
@@ -80,23 +72,18 @@ def test_rows_stack_and_outlines_and_frames_run_inside_their_cells():
     assert tuple(page[10, 45]) == GREEN
 
 
-def test_header_lines_widen_the_page_to_fit_and_footer_lines_go_under_the_cells():
-    header = [Text("a header line longer than the cells", 16)]
-    footer = [Text("first note", 12), Text("second note", 12)]
-    page = np.asarray(
-        grid([[Cell(image=solid(RED, 50, 30))]], [50], [30], header=header, footer=footer)
-    )
+def test_header_lines_widen_the_page_to_fit_above_the_cells():
+    header = [Text("a header line longer than the cells", 16), Text("second line", 12)]
+    page = np.asarray(grid([[Cell(image=solid(RED, 50, 30))]], [50], [30], header=header))
     red_rows = np.nonzero(np.all(page == RED, axis=2).any(axis=1))[0]
     top, bottom = red_rows.min(), red_rows.max() + 1
-    assert bottom - top == 30
+    assert bottom - top == 30 and bottom == page.shape[0]
     assert page.shape[1] > 50
     header_ink = np.nonzero(ink(page[:top]).any(axis=0))[0]
     assert header_ink.min() > 0
     assert header_ink.max() < page.shape[1] - 1
-    footer_ink = np.nonzero(ink(page[bottom:]).any(axis=1))[0]
-    assert footer_ink.max() < page.shape[0] - bottom - 1
-    # two footer lines, one under the other
-    assert np.diff(footer_ink).max() > 1
+    # two header lines, one under the other
+    assert np.diff(np.nonzero(ink(page[:top]).any(axis=1))[0]).max() > 1
 
 
 def test_a_label_sits_on_its_box_at_the_bottom_left_of_its_cell():
@@ -110,23 +97,6 @@ def test_a_label_sits_on_its_box_at_the_bottom_left_of_its_cell():
     text_rows, text_cols = np.nonzero(page.min(axis=2) > 200)
     assert rows.min() < text_rows.min() <= text_rows.max() < rows.max()
     assert cols.min() < text_cols.min() <= text_cols.max() < cols.max()
-
-
-def test_a_size_left_as_none_fits_the_text_of_its_column_or_row():
-    head = Cell(lines=[Text("Head", 20, bold=True)], fill="#dde8f7")
-    row_head = Cell(lines=[Text("OR", 16), Text("-5.0 s", 18)], centred=True)
-    cells = [[Cell(), head], [row_head, Cell(image=solid(RED, 120, 40))]]
-    page = np.asarray(grid(cells, [None, 120], [None, 40]))
-    red = np.nonzero(np.all(page == RED, axis=2))
-    left, top = red[1].min(), red[0].min()
-    assert page.shape == (top + 40, left + 120, 3)
-    # the row heads' text keeps clear of its column's edges, the head's of its row's
-    row_ink = np.nonzero(ink(page[top:, :left]).any(axis=0))[0]
-    assert 0 < row_ink.min() <= row_ink.max() < left - 1
-    head_ink = np.nonzero(ink(page[:top, left:]).any(axis=1))[0]
-    assert 0 < head_ink.min() <= head_ink.max() < top - 1
-    # the row heads are centred: about as much room left of the text as right of it
-    assert abs(row_ink.min() - (left - 1 - row_ink.max())) <= 2
 
 
 def test_text_is_wrapped_between_characters_to_the_width():
@@ -144,21 +114,13 @@ def test_text_is_wrapped_between_characters_to_the_width():
     [
         (lambda: grid([[Cell(), Cell()]], [10], [10]), ValueError),
         (lambda: grid([[Cell()]], [10], [10, 10]), ValueError),
-        (lambda: grid([[Cell(image=solid(RED, 4, 4))]], [None], [10]), ValueError),
         (lambda: grid([[Cell()]], [0], [10]), ValueError),
         (lambda: grid([[Cell(clip="clip.mp4")]], [10], [10]), ValueError),
-        (
-            lambda: grid([[Cell()]], [10], [10], frames=[Frame(0, 0, 0, 1, Pen("#000000"))]),
-            ValueError,
-        ),
         (lambda: grid([[Cell()]], [10], [10], header=Text("title", 12)), TypeError),
-        (lambda: Cell(lines=["text"]), TypeError),
         (lambda: Cell(image=solid(RED, 4, 4), clip="clip.mp4"), ValueError),
         (lambda: Cell(outline=Pen("#000000", dash="dash")), ValueError),
-        (lambda: Frame(1, 0, 0, 0, Pen("#000000")), ValueError),
         (lambda: grid([[Cell(image=np.zeros((4, 4), dtype=np.uint8))]], [4], [4]), ValueError),
         (lambda: grid([], [10], []), ValueError),
-        (lambda: grid([[Cell()]], [None], [10]), ValueError),
     ],
 )
 def test_a_grid_it_cannot_lay_out_is_refused(build, error):

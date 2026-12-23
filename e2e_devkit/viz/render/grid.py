@@ -1,8 +1,4 @@
-"""Pictures and clips in a grid of cells.
-
-Each cell has a label and an outline. Frames outline blocks of cells, header lines run above the
-grid and footer lines below it.
-"""
+"""Pictures and clips in a grid of cells, each with a label and an outline, under header lines."""
 
 from __future__ import annotations
 
@@ -24,18 +20,16 @@ from e2e_devkit.viz.render.canvas import text as draw_text
 from e2e_devkit.viz.render.style import Fill, Pen
 from e2e_devkit.viz.render.video import VideoWriter, require_ffmpeg
 
-__all__ = ["Cell", "Frame", "Text", "grid", "grid_video", "wrap_text"]
+__all__ = ["Cell", "Text", "grid", "grid_video", "wrap_text"]
 
 #: Frames per second of a grid video; every clip is read at this rate.
 FPS = 10.0
 #: The advance from one text line to the next, in font sizes.
 LINE_SPACING = 1.5
-#: The left and right margin of the header and footer lines, in pixels.
+#: The left and right margin of the header lines, in pixels.
 PAGE_MARGIN = 16
-#: The space above and below the header lines and the footer lines, in pixels.
+#: The space above and below the header lines, in pixels.
 BAND_MARGIN = 8
-#: The inset of a cell's text lines from its edges, in pixels.
-CELL_INSET = 10
 #: The gap between a label's box and its cell's left and bottom edges, in pixels.
 LABEL_MARGIN = 8
 #: The padding of a text's box around the text, in pixels.
@@ -60,84 +54,52 @@ class Text:
 class Cell:
     """One cell of a grid.
 
-    An `image`, or in a video a `clip`, is fitted into the cell and centred on its `fill`. The text
-    `lines` start at its top left, or are centred in it with `centred`. A `label` sits at its bottom
-    left and an `outline` runs inside its edge.
+    An `image`, or in a video a `clip`, is fitted into the cell and centred on its `fill`. A `label`
+    sits at its bottom left and an `outline` runs inside its edge.
     """
 
     image: Picture | None = None
     clip: str | Path | None = None
-    lines: Sequence[Text] = ()
-    centred: bool = False
     fill: str = PAGE
     label: Text | None = None
     outline: Pen | None = None
 
     def __post_init__(self) -> None:
-        """Refuse a cell with an image and a clip, lines that are not Text, or a dashed outline."""
+        """Refuse a cell with an image and a clip, or a dashed outline."""
         if self.image is not None and self.clip is not None:
             raise ValueError("a cell shows an image or a clip, not both")
-        _require_texts(self.lines, "a cell's lines")
-        if self.outline is not None:
-            _require_solid(self.outline)
-
-
-@dataclass(frozen=True)
-class Frame:
-    """An outline inside the edge of a block of cells.
-
-    The block runs from row `top` to row `bottom` and from column `left` to column `right`, all
-    included.
-    """
-
-    top: int
-    left: int
-    bottom: int
-    right: int
-    pen: Pen
-
-    def __post_init__(self) -> None:
-        """Refuse an empty block or a dashed pen."""
-        if not 0 <= self.top <= self.bottom or not 0 <= self.left <= self.right:
-            raise ValueError(f"a frame needs 0 <= top <= bottom and 0 <= left <= right, got {self}")
-        _require_solid(self.pen)
+        if self.outline is not None and self.outline.dash is not None:
+            raise ValueError(f"grid outlines are solid; got dash={self.outline.dash!r}")
 
 
 def grid(
     cells: Sequence[Sequence[Cell]],
-    widths: Sequence[int | None],
-    heights: Sequence[int | None],
+    widths: Sequence[int],
+    heights: Sequence[int],
     *,
     header: Sequence[Text] = (),
-    footer: Sequence[Text] = (),
-    frames: Sequence[Frame] = (),
 ) -> Image.Image:
-    """The rows of `cells` as one picture.
+    """The rows of `cells` as one picture under `header` lines.
 
-    `header` lines run above, `footer` lines below and `frames` over the cells.
+    Columns are `widths` and rows `heights` pixels. The picture is as wide as the columns, or as the
+    widest header line with its margins.
 
-    Columns are `widths` and rows `heights` pixels; a None sizes a column or row to the text of its
-    cells. The picture is as wide as the columns, or as the widest header or footer line with its
-    margins.
-
-    :raises ValueError: when the cells do not match the widths and heights, a column or row with an
-        image has no size, a frame leaves the grid, or a cell has a clip (`grid_video` draws those).
+    :raises ValueError: when the cells do not match the widths and heights, or a cell has a clip
+        (`grid_video` draws those).
     """
     if any(cell.clip is not None for row in cells for cell in row):
         raise ValueError("a cell with a clip is drawn by grid_video")
     _require_texts(header, "the header")
-    _require_texts(footer, "the footer")
     sizes = _sizes(cells, widths, heights)
-    _require_inside(frames, sizes)
-    width = max(sum(sizes[0]), _band_width(header), _band_width(footer))
-    return _page(cells, sizes, header, footer, frames, width, _band_height(header))
+    width = max(sum(sizes[0]), _band_width(header))
+    return _page(cells, sizes, header, width, _band_height(header))
 
 
 def grid_video(
     path: str | Path,
     cells: Sequence[Sequence[Cell]],
-    widths: Sequence[int | None],
-    heights: Sequence[int | None],
+    widths: Sequence[int],
+    heights: Sequence[int],
     *,
     header: Callable[[float], Sequence[Text]],
 ) -> None:
@@ -198,7 +160,7 @@ def grid_video(
                     ]
                     for r, row in enumerate(cells)
                 ]
-                writer.write(np.asarray(_page(rows, sizes, lines, (), (), width, top)))
+                writer.write(np.asarray(_page(rows, sizes, lines, width, top)))
         part.replace(path)
     except BaseException:
         part.unlink(missing_ok=True)
@@ -229,21 +191,6 @@ def _require_texts(lines: Sequence[Text], name: str) -> None:
         raise TypeError(f"{name} is a sequence of Text, got {lines!r}")
 
 
-def _require_solid(pen: Pen) -> None:
-    """Refuse a dashed pen: grid outlines are solid."""
-    if pen.dash is not None:
-        raise ValueError(f"grid outlines are solid; got dash={pen.dash!r}")
-
-
-def _require_inside(frames: Sequence[Frame], sizes: tuple[list[int], list[int]]) -> None:
-    """Refuse a frame around cells the grid does not have."""
-    for frame in frames:
-        if frame.bottom >= len(sizes[1]) or frame.right >= len(sizes[0]):
-            raise ValueError(
-                f"{frame} leaves a grid of {len(sizes[1])} rows and {len(sizes[0])} columns"
-            )
-
-
 def _face(text: Text) -> FontFace:
     """The font that draws `text`."""
     return font(text.size, text.bold)
@@ -269,38 +216,21 @@ def _box_height(text: Text) -> int:
 
 
 def _band_width(lines: Sequence[Text]) -> int:
-    """The page width the header or footer `lines` need with their margins (0 without lines)."""
+    """The page width the header `lines` need with their margins (0 without lines)."""
     if not lines:
         return 0
     return math.ceil(max(_width(line) for line in lines)) + 2 * PAGE_MARGIN
 
 
 def _band_height(lines: Sequence[Text]) -> int:
-    """The height of the band of header or footer `lines` (0 without lines)."""
+    """The height of the band of header `lines` (0 without lines)."""
     return 2 * BAND_MARGIN + sum(map(_advance, lines)) if lines else 0
 
 
-def _text_size(cell: Cell) -> tuple[int, int]:
-    """The width and height a cell's text lines and label take with their insets."""
-    widths, height = [0.0], 0
-    if cell.lines:
-        widths.append(max(_width(line) for line in cell.lines) + 2 * CELL_INSET)
-        height += sum(map(_advance, cell.lines)) + 2 * CELL_INSET
-    if cell.label is not None:
-        widths.append(_width(cell.label) + 2 * LABEL_MARGIN)
-        height += _box_height(cell.label) + LABEL_MARGIN
-    return math.ceil(max(widths)), height
-
-
 def _sizes(
-    cells: Sequence[Sequence[Cell]],
-    widths: Sequence[int | None],
-    heights: Sequence[int | None],
+    cells: Sequence[Sequence[Cell]], widths: Sequence[int], heights: Sequence[int]
 ) -> tuple[list[int], list[int]]:
-    """The width of every column and the height of every row.
-
-    A None is replaced by the room its cells' text takes.
-    """
+    """The width of every column and the height of every row, checked against the cells."""
     if not cells or not widths:
         raise ValueError("a grid needs at least one row and one column")
     if len(cells) != len(heights):
@@ -308,59 +238,38 @@ def _sizes(
     for index, row in enumerate(cells):
         if len(row) != len(widths):
             raise ValueError(f"row {index} has {len(row)} cells for {len(widths)} column widths")
-
-    def resolve(given: int | None, line: list[Cell], axis: int, name: str) -> int:
-        if given is not None:
-            if given < 1:
-                raise ValueError(f"{name} must be at least one pixel, got {given}")
-            return int(given)
-        if any(cell.image is not None or cell.clip is not None for cell in line):
-            raise ValueError(f"{name} holds an image or a clip, so its size must be given")
-        size = max(_text_size(cell)[axis] for cell in line)
-        if size < 1:
-            raise ValueError(f"{name} has no text to size it")
-        return size
-
-    columns = [
-        resolve(width, [row[index] for row in cells], 0, f"column {index}")
-        for index, width in enumerate(widths)
-    ]
-    rows = [
-        resolve(height, list(cells[index]), 1, f"row {index}")
-        for index, height in enumerate(heights)
-    ]
-    return columns, rows
+    sizes = [*widths, *heights]
+    if any(size < 1 for size in sizes):
+        raise ValueError(f"cell sizes must be at least one pixel, got {sizes}")
+    return [int(width) for width in widths], [int(height) for height in heights]
 
 
 def _page(
     cells: Sequence[Sequence[Cell]],
     sizes: tuple[list[int], list[int]],
     header: Sequence[Text],
-    footer: Sequence[Text],
-    frames: Sequence[Frame],
     width: int,
     top: int,
 ) -> Image.Image:
     """The page of the cells under a header band `top` pixels high."""
     xs = np.cumsum([0, *sizes[0]]).tolist()
     ys = (top + np.cumsum([0, *sizes[1]])).tolist()
-    page = Image.new("RGB", (width, ys[-1] + _band_height(footer)), rgb(PAGE))
+    page = Image.new("RGB", (width, ys[-1]), rgb(PAGE))
     for r, row in enumerate(cells):
         for c, cell in enumerate(row):
             page.paste(_cell(cell, sizes[0][c], sizes[1][r]), (xs[c], ys[r]))
+    y = BAND_MARGIN
     draw = ImageDraw.Draw(page, "RGBA")
-    _lines(draw, header, PAGE_MARGIN, BAND_MARGIN)
-    for frame in frames:
-        box = (xs[frame.left], ys[frame.top], xs[frame.right + 1], ys[frame.bottom + 1])
-        _outline(draw, box, frame.pen)
-    _lines(draw, footer, PAGE_MARGIN, ys[-1] + BAND_MARGIN)
+    for line in header:
+        _text(draw, (PAGE_MARGIN, y), line)
+        y += _advance(line)
     return page
 
 
 def _cell(cell: Cell, width: int, height: int) -> Image.Image:
     """One cell, drawn on its own image so that nothing spills over its edge."""
     picture = _picture(cell.image) if cell.image is not None else None
-    bare = not cell.lines and cell.label is None and cell.outline is None
+    bare = cell.label is None and cell.outline is None
     if picture is not None and bare and picture.size == (width, height):
         return picture
     image = Image.new("RGB", (width, height), rgb(cell.fill))
@@ -370,13 +279,6 @@ def _cell(cell: Cell, width: int, height: int) -> Image.Image:
             picture = picture.resize(size, Image.Resampling.LANCZOS)
         image.paste(picture, ((width - size[0]) // 2, (height - size[1]) // 2))
     draw = ImageDraw.Draw(image, "RGBA")
-    if cell.centred:
-        y = (height - sum(map(_advance, cell.lines))) / 2
-        for line in cell.lines:
-            _text(draw, ((width - _width(line)) / 2, y), line)
-            y += _advance(line)
-    else:
-        _lines(draw, cell.lines, CELL_INSET, CELL_INSET)
     if cell.label is not None:
         _text(draw, (LABEL_MARGIN, height - LABEL_MARGIN - _box_height(cell.label)), cell.label)
     if cell.outline is not None:
@@ -400,13 +302,6 @@ def _fitted(size: tuple[int, int], cell: tuple[int, int]) -> tuple[int, int]:
         return size
     scale = min(cell[0] / size[0], cell[1] / size[1])
     return max(1, round(size[0] * scale)), max(1, round(size[1] * scale))
-
-
-def _lines(draw: ImageDraw.ImageDraw, lines: Sequence[Text], x: float, y: float) -> None:
-    """Text `lines` one under another from the top left `(x, y)`."""
-    for line in lines:
-        _text(draw, (x, y), line)
-        y += _advance(line)
 
 
 def _text(draw: ImageDraw.ImageDraw, xy: tuple[float, float], text: Text) -> None:

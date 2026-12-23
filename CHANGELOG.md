@@ -4,9 +4,8 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
-- `viz.render.grid` lays pictures out in rows of cells, with text lines, labels, outlines, frames
-  around blocks of cells, and header and footer lines. `grid_video` writes the same layout of video
-  clips as an mp4.
+- `t4e2e tile` lays labelled pictures or video clips out in a grid under header lines, with one
+  panel outlined, and writes a .png or an .mp4 (`viz.render.grid`: `grid`, `grid_video`).
 
 ## 0.4.0 - 2026-12-23
 

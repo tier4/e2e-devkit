@@ -36,6 +36,7 @@ COMMANDS = (
     "closed-loop-report",
     "store-executed-scenes",
     "measure-latency",
+    "tile",
     "visualize",
 )
 
