@@ -37,7 +37,9 @@ def inference_identity(
         require_text(revision, "model revision")
     return json_value(
         {
-            "driver": {key: value for key, value in driver.items() if key != "identity"},
+            "driver": {
+                key: value for key, value in driver.items() if key not in {"identity", "controller"}
+            },
             "model_revision": revision,
             "artifacts": {
                 require_text(name, "artifact name"): {

@@ -9,11 +9,11 @@ import numpy as np
 import pytest
 import torch
 
+from e2e_devkit.data.plans import published_plans
 from e2e_devkit.geometry.transforms import pose_to_local
 from e2e_devkit.sim.batched.executors import Executed, PlacedTrackingExecutor
 from e2e_devkit.sim.batched.frames import FrameSelectorConfig, PoseKeyedFrameSelector
 from e2e_devkit.sim.batched.metrics import NEAR_MISS_M, Clearances, ObservedTick, ServedAgents
-from e2e_devkit.sim.batched.plans import published_plans
 from e2e_devkit.sim.batched.poses import recenter, recorded_path_deviation
 from e2e_devkit.sim.batched.simulator import (
     DIVERGED,

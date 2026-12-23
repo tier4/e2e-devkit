@@ -258,11 +258,15 @@ class StoredScene:
             raise ValueError("annotations.available must contain one known flag per recorded row")
         return np.flatnonzero(flags)
 
-    def first_object_observation(self, start: int, stop: int) -> int | None:
-        """First row with a tracked-object observation in the requested half-open interval."""
+    def first_object_observation(
+        self, start: int, stop: int, *, eligible: np.ndarray | None = None
+    ) -> int | None:
+        """First tracked-object observation in [start, stop), optionally restricted to eligible absolute rows."""
         if not 0 <= start < stop <= self.rows:
             raise ValueError(f"invalid requested recording rows [{start}, {stop})")
         rows = self._object_observation_rows
+        if eligible is not None:
+            rows = np.intersect1d(rows, eligible)
         index = int(np.searchsorted(rows, start))
         return int(rows[index]) if index < len(rows) and rows[index] < stop else None
 

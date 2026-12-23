@@ -8,7 +8,7 @@ from t4scene.data.ego import EgoSequence, EgoShape
 from t4scene.data.objects import BoxObjects, Objects, ObjectSequence
 from t4scene.requirements import SceneRequirements
 
-from e2e_devkit.drivers.contract import StatelessDriver
+from e2e_devkit.drivers.contract import SessionDriver
 from e2e_devkit.evaluation.base.episode_evaluator import PlanningRecord
 from e2e_devkit.evaluation.evaluators.proposal_score.constants import PDM_HORIZON_FRAMES
 from tests.fixtures.maps import scene_with_native_map
@@ -89,7 +89,7 @@ class Source:
         pass
 
 
-class Driver(StatelessDriver):
+class Driver(SessionDriver):
     """Recorded-reference predictions that stand in for a torch model in scorer tests."""
 
     calls = []
@@ -97,9 +97,10 @@ class Driver(StatelessDriver):
     requirements = EGO_HISTORY
 
     def __init__(self, *, device):
+        super().__init__()
         self.device = device
 
-    def drive_batch(self, scenes):
+    def plan_batch(self, scenes, sessions, *, model_batch=None):
         self.calls.append(len(scenes))
         return [
             ego_plan(

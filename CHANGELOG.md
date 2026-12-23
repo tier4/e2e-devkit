@@ -2,6 +2,11 @@
 
 What users of the devkit will notice in each release, newest first.
 
+## Unreleased
+
+- Run closed-loop CARLA scenarios with a planner and an optional controller.
+- Install the T4Scene Python SDK from PyPI.
+
 ## 0.4.0 - 2026-12-23
 
 The first public release.

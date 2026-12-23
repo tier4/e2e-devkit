@@ -32,6 +32,7 @@ COMMANDS = (
     "evaluate-scene-open-loop",
     "evaluate",
     "evaluate-closed-loop",
+    "evaluate-carla",
     "evaluate-executed-scenes",
     "closed-loop-report",
     "store-executed-scenes",

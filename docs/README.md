@@ -15,6 +15,7 @@ has one document; the others link to it. For the exact command surface use
 | Catalog, audit store, DuckDB queries | [Database and storage](architecture/database.md) |
 | Traffic-light observations and lane interpretation | [Traffic lights](traffic-lights.md) |
 | Planners, adapters, Drivers, stored plans, closed-loop replay of data lists | [Drivers](driver.md) |
+| Interactive CARLA closed loop with an external scenario suite | [CARLA closed loop](carla.md) |
 | Scene open-loop evaluation, evaluator evidence, reports | [Scene open loop](scene-open-loop.md) |
 | Score saved predictions and executed drives, exchange format and metric inputs | [Evaluation runs](evaluation-runs.md) |
 | Example configurations | [Job and evaluator examples](examples/) |

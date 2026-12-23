@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pytest
 import torch
 
@@ -87,6 +88,19 @@ def test_poses_at_times_start_from_zero_and_hold_or_extrapolate_the_end():
     assert held[0, :, 0].tolist() == pytest.approx([0.5, 1.5, 2.0])
     assert held[0, :, 2].tolist() == pytest.approx([0.0, 0.1, 0.2])
     assert extended[0, 2].tolist() == pytest.approx([3.0, 0.0, 0.4])
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("period", [200_000_000, 300_000_000, 500_000_000])
+def test_uniform_pose_positions_match_numpy_interpolation_exactly(device, period):
+    """One ULP can flip a tracking decision at the low-speed boundary."""
+    rng = np.random.default_rng(23)
+    poses = rng.uniform(-1.0, 1.0, (32, 10, 3))
+    knots = np.arange(11) * period
+    times = np.arange(-100_000_000, knots[-1] + 200_000_000, 100_000_000)
+    expected = np.stack([np.interp(times, knots, np.r_[0.0, row[:, 0]]) for row in poses])
+    result = poses_at_times(torch.as_tensor(poses, device=device), period, torch.as_tensor(times))
+    np.testing.assert_array_equal(result[..., 0].cpu().numpy(), expected)
 
 
 def test_a_repeated_knot_gives_its_last_value():

@@ -8,10 +8,10 @@ from dataclasses import replace
 import numpy as np
 import torch
 
+from e2e_devkit.data.plans import published_plans
 from e2e_devkit.geometry.polylines import arc_lengths
 from e2e_devkit.geometry.transforms import pose_to_local
 from e2e_devkit.sim.batched.executors import PlacedTrackingExecutor
-from e2e_devkit.sim.batched.plans import published_plans
 from e2e_devkit.sim.batched.poses import recorded_ground_match, recorded_path_deviation
 from e2e_devkit.sim.batched.simulator import (
     GROUND_REACH_MPS,

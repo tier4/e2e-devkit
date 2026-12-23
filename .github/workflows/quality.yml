@@ -140,7 +140,7 @@ jobs:
           echo "T4E2E_PACKAGE_BASE_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*')" >> "$GITHUB_ENV"
       - name: Install wheel with locked dependencies in a fresh environment
         run: |
-          uv export --locked --no-emit-project --no-emit-package t4scene --output-file "$RUNNER_TEMP/package-deps.txt"
+          uv export --locked --no-emit-project --output-file "$RUNNER_TEMP/package-deps.txt"
           uv venv "$RUNNER_TEMP/package-venv"
           uv pip install --python "$RUNNER_TEMP/package-venv/bin/python" --require-hashes --requirement "$RUNNER_TEMP/package-deps.txt"
           uv pip install --python "$RUNNER_TEMP/package-venv/bin/python" "$RUNNER_TEMP/dist/"*.whl

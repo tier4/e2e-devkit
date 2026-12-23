@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from e2e_devkit.data.window_id import plan_key
-from e2e_devkit.drivers.contract import ModelDriver, Planner, SessionDriver, StatelessDriver
+from e2e_devkit.drivers.contract import ModelDriver, Planner, SessionDriver
 from e2e_devkit.evaluation.open_loop import job
 from e2e_devkit.evaluation.open_loop.config import SceneOpenLoopConfig
 from e2e_devkit.evaluation.open_loop.results import case_records
@@ -108,7 +108,7 @@ def test_stale_session_plans_fail_their_case_without_dropping_fresh_peers(
 ):
     closed = []
 
-    class Cached(SessionDriver):
+    class Cached(ModelDriver):
         def finish(self, plan, scene, session):
             if scene.scene_metadata.scene_id == "case-1":
                 assert plan.timestamp_ns == 200_000_000
@@ -133,17 +133,11 @@ def test_stale_session_plans_fail_their_case_without_dropping_fresh_peers(
     assert closed == [True] and not driver._sessions
 
 
-@pytest.mark.parametrize(
-    "defect, error",
-    [
-        ("count", "one PlanningOutput per Scene"),
-        ("decision", "one PlanningOutput per Scene"),
-    ],
-)
-def test_invalid_planning_outputs_fail_every_case(tmp_path, monkeypatch, defect, error):
+@pytest.mark.parametrize("defect", ["count", "decision"])
+def test_invalid_planning_outputs_fail_every_case(tmp_path, monkeypatch, defect):
     closed = []
 
-    class InvalidDriver(StatelessDriver):
+    class InvalidDriver(SessionDriver):
         def drive_batch(self, scenes):
             if defect == "count":
                 return []
@@ -160,7 +154,9 @@ def test_invalid_planning_outputs_fail_every_case(tmp_path, monkeypatch, defect,
     assert job.run(current)["errors"] == 2
     failures = case_records(Path(current.output) / "rank-0").values()
     assert len(failures) == 2
-    assert all(error in row["errors"]["runtime.prediction"] for row in failures)
+    assert all(
+        "one DriverOutput per Scene" in row["errors"]["runtime.prediction"] for row in failures
+    )
     assert closed == [True]
 
 
@@ -178,7 +174,7 @@ BROKEN = {
 def test_invalid_scene_driver_is_closed_before_source_reads(tmp_path, monkeypatch, broken):
     marker = tmp_path / "lifetime.txt"
 
-    class InvalidDriver(StatelessDriver):
+    class InvalidDriver(SessionDriver):
         requirements = None
         drive_batch = {
             "drive_batch is None": None,
@@ -205,7 +201,7 @@ def test_invalid_scene_driver_is_closed_before_source_reads(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("member", [None, 1])
 def test_a_driver_whose_close_is_not_callable_is_refused(tmp_path, monkeypatch, member):
-    class InvalidDriver(StatelessDriver):
+    class InvalidDriver(SessionDriver):
         close = member
 
         def drive_batch(self, scenes, session_ids=None):
@@ -232,6 +228,7 @@ def test_checkpoint_content_and_policy_change_identity(tmp_path):
         },
     }
     original = inference_identity(spec)
+    assert inference_identity({**spec, "controller": {"factory": "unused:tracker"}}) == original
     checkpoint.write_bytes(b"weights-two")
     assert inference_identity(spec) != original
     checkpoint.write_bytes(b"weights-one")
@@ -283,21 +280,22 @@ def test_explicit_future_signal_policy_keeps_future_targets_out_of_inputs():
     scene = source.get_scene(0, fields={"ego", "model_data"})
     scene.model_data["signal"] = np.array([1.0])
     driver = ModelDriver(SignalModel(), SignalAdapter())
-    first = driver.drive(scene)
+    first = driver.drive(scene).planning
     changed = scene.ego.poses_3d.copy()
     changed[3:, :2, 3] += 1000
-    second = driver.drive(replace(scene, ego=replace(scene.ego, poses_3d=changed)))
+    second = driver.drive(replace(scene, ego=replace(scene.ego, poses_3d=changed))).planning
     np.testing.assert_array_equal(first.poses, second.poses)
     scene.model_data["signal"] = np.array([2.0])
-    third = driver.drive(scene)
+    third = driver.drive(scene).planning
     assert not np.array_equal(first.poses, third.poses)
     source.close()
 
 
-class ThreadAffineDriver(StatelessDriver):
+class ThreadAffineDriver(SessionDriver):
     """Prepares only on the reader thread; the Scene `case-2` fails its preparation or its drive."""
 
     def __init__(self, *, device, at):
+        super().__init__()
         self.at = at
 
     def prepare_batch(self, scenes):
@@ -306,7 +304,7 @@ class ThreadAffineDriver(StatelessDriver):
             raise RuntimeError("bad input")
         return {"count": len(scenes)}
 
-    def drive_batch(self, scenes, session_ids=None, *, model_batch):
+    def plan_batch(self, scenes, sessions, *, model_batch=None):
         if self.at == "drive" and any(s.scene_metadata.scene_id == "case-2" for s in scenes):
             raise RuntimeError("bad input")
         assert model_batch["count"] == len(scenes)

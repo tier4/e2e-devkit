@@ -26,21 +26,21 @@ from e2e_devkit.common.artifact_io import fingerprint
 from e2e_devkit.common.launch import input_record
 from e2e_devkit.common.timestamps import grid_steps, s_to_ns
 from e2e_devkit.common.timing import NO_TIMING, StageTimer
-from e2e_devkit.common.validation import require_mapping
+from e2e_devkit.common.validation import require_float, require_mapping
+from e2e_devkit.data.plans import published_predictions
 from e2e_devkit.data.t4.datalists import AnchorDataList, RangeDataList, list_snapshot
 from e2e_devkit.data.t4.stored import NO_SENSORS, SensorRequest, StoredScene
-from e2e_devkit.drivers.contract import Closes, Driver
+from e2e_devkit.drivers.contract import Closes, Driver, driver_cleanup
 from e2e_devkit.evaluation.closed_loop.judging import RowScene, judge_rollout
 from e2e_devkit.evaluation.closed_loop.label_repair import repair_labels
 from e2e_devkit.evaluation.closed_loop.mining import LabelRules, MiningRules, mined_records
 from e2e_devkit.evaluation.closed_loop.summary import Route
 from e2e_devkit.evaluation.runtime.bisect import split_on_failure
-from e2e_devkit.geometry.angles import unwrap_yaws, xy_yaw_to_xy_cos_sin
+from e2e_devkit.evaluation.runtime.construction import planning_outputs
 from e2e_devkit.geometry.polylines import interpolate_at_frames
 from e2e_devkit.maps.batch_borders import SAME_LEVEL_GRADE, SAME_LEVEL_M, BatchBorders
 from e2e_devkit.sim.batched.executors import ExecutorFactory, ExecutorSpec
 from e2e_devkit.sim.batched.metrics import NEAR_MISS_M, Clearances, ServedAgents
-from e2e_devkit.sim.batched.plans import published_plans
 from e2e_devkit.sim.batched.scene_episodes import (
     SceneEpisode,
     build_scene_episode,
@@ -181,11 +181,14 @@ class SceneInput:
     batch_size: int = 32
     scope: Mapping[str, Any] = field(default_factory=dict)
     mining: MiningRules | None = None
+    rolling_start_mps: float | None = None
 
     def __post_init__(self) -> None:
         """Fix the run scope: the data list, simulator settings, mining rules and driver identity.
 
         The identity is what the caller says the driver is."""
+        if self.rolling_start_mps is not None:
+            require_float(self.rolling_start_mps, "rolling_start_mps", minimum=0.0, inclusive=False)
         extent: dict[str, Any]
         if isinstance(self.data_list, RangeDataList):
             extent = {"spans": fingerprint([asdict(ref) for ref in self.data_list])}
@@ -194,6 +197,7 @@ class SceneInput:
         self.scope = {
             "data_list": str(self.data_list.path) if self.data_list.path else None,
             "perception_mode": self.perception_mode,
+            "rolling_start_mps": self.rolling_start_mps,
             "simulators": {
                 mode: {
                     "replan_steps": config.replan_steps,
@@ -276,7 +280,16 @@ class SceneInput:
             max_maps=max([1, *(len({keys[row.scene] for row in batch}) for batch in batches)])
         )
         opened: dict[str, StoredScene] = {}
-        try:
+        with driver_cleanup() as on_exit:
+            if isinstance(self.driver, Closes):
+                on_exit(self.driver.close)
+
+            def close_recordings():
+                """Release recordings still in use by the last batch before closing the Driver."""
+                for store in opened.values():
+                    store.close()
+
+            on_exit(close_recordings)
             for batch in batches:
                 found: list[Batch] = []
 
@@ -293,11 +306,35 @@ class SceneInput:
                     opened.pop(scene).close()
                 split_on_failure(batch, roll_out, fail)
                 yield from found
-        finally:
-            for store in opened.values():
-                store.close()
-            if isinstance(self.driver, Closes):
-                self.driver.close()
+
+    def _start_row(self, store: StoredScene, start: int, stop: int) -> int:
+        """Hand over at the first requested row meeting both the speed and observation requirements."""
+        eligible = None
+        if self.rolling_start_mps is not None:
+            ego = store.read(start, stop, start, fields={"ego"}).ego
+            if ego is None or ego.velocities is None:
+                raise ValueError("rolling_start_mps requires recorded ego velocities")
+            speed = np.linalg.norm(np.ma.filled(ego.velocities, np.nan), axis=1)
+            eligible = start + np.flatnonzero(
+                np.isfinite(speed) & (speed >= self.rolling_start_mps)
+            )
+            if not len(eligible):
+                raise ValueError(
+                    f"no rolling start at {self.rolling_start_mps} m/s in rows [{start}, {stop})"
+                )
+        if "annotations" in self.driver.requirements.fields:
+            first = store.first_object_observation(start, stop, eligible=eligible)
+            if first is None:
+                raise ValueError(
+                    f"no tracked-object observation on an eligible row in [{start}, {stop})"
+                )
+        else:
+            first = start if eligible is None else int(eligible[0])
+        if first + 1 >= stop:
+            raise ValueError(
+                f"first eligible row {first} leaves fewer than two rows in [{start}, {stop})"
+            )
+        return first
 
     def _roll_out(
         self,
@@ -385,18 +422,7 @@ class SceneInput:
                 store.rows - row.start_row,
             )
         start, stop = row.start_row, row.start_row + frames
-        if "annotations" in self.driver.requirements.fields:
-            first = store.first_object_observation(start, stop)
-            if first is None:
-                raise ValueError(
-                    f"no tracked-object observation in requested rows [{start}, {stop})"
-                )
-            if first + 1 >= stop:
-                raise ValueError(
-                    f"first tracked-object observation at row {first} leaves fewer than two rows in [{start}, {stop})"
-                )
-            start = first
-        return start, stop
+        return self._start_row(store, start, stop), stop
 
     def _read_episodes(
         self,
@@ -504,6 +530,10 @@ def roll_out_scenes(
     Plans use the episode's decoded rows. When external sensors are requested,
     each reader supplies only the images and sweeps for its served frame.
     """
+    if driver.controller_info is not None:
+        raise ValueError(
+            "batched replay uses executor for trajectory tracking, omit driver.controller"
+        )
     with timer.stage("episodes"):
         replay, _ = scene_episodes(episodes, config, device)
         grounds = pad_sequence(
@@ -544,9 +574,10 @@ def roll_out_scenes(
         f"replay:{episode.scene.scene_metadata.scene_id}:{episode.first_row}:{i}"
         for i, episode in enumerate(episodes)
     ]
-    for session in sessions:
-        driver.start_session(session)
-    try:
+    with driver_cleanup() as on_exit:
+        for session in sessions:
+            driver.start_session(session)
+            on_exit(driver.close_session, session)
         with timer.stage("reset"):
             step = sim.reset()
         while bool(step.active.any()):
@@ -568,9 +599,6 @@ def roll_out_scenes(
             with timer.stage("step"):
                 step = sim.step(plans, turns)
         return sim.results()
-    finally:
-        for session in sessions:
-            driver.close_session(session)
 
 
 def _plan(
@@ -589,7 +617,7 @@ def _plan(
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
     """The plans for ``rows`` `(R, P, 7)` and the turn indicator codes they command `(R,)`.
 
-    The plans are the published ones (``published_plans``) on the tick grid the driver makes, each
+    The plans are the published ones (``published_predictions``) on the tick grid the driver makes, each
     from the recorded frame its row is served, around its simulated ego. A plan without a turn
     indicator commands disabled. Returns None without rows. ``grounds`` `(B, H - 1 + F, 4)` are the
     episodes' recorded grounds (``SceneEpisode.ground``; NaN where unknown or past an episode's
@@ -663,30 +691,13 @@ def _plan(
     with timer.stage("drive"):
         outputs = driver.drive_batch(observations, [sessions[row] for row in rows])
     with timer.stage("publish"):
-        plans, turns = [], []
-        for output, stamp in zip(outputs, stamps, strict=True):
-            # The contract's own check: a Driver implementing the protocol directly skips the
-            # adapter's, and a non-finite pose would otherwise reach the simulator.
-            output.validate()
+        plans = planning_outputs(outputs, len(stamps))
+        # Custom drivers may supply plans without using the session driver.
+        PlanningOutput.validate_batch(plans)
+        turns = []
+        for output, stamp in zip(plans, stamps, strict=True):
             if output.timestamp_ns != stamp:
                 raise ValueError("a recorded replay needs a fresh plan at the current Scene anchor")
-            plans.append(_on_ticks(output, s_to_ns(sim.config.dt)))
             turns.append(output.turn_indicator or TurnIndicator.DISABLED)
-        published = published_plans(torch.stack(plans).to(device), sim.config.dt)
+        published = published_predictions(plans, s_to_ns(sim.config.dt), device)
     return published, torch.tensor(turns, dtype=torch.long, device=device)
-
-
-def _on_ticks(plan: PlanningOutput, tick_ns: int) -> torch.Tensor:
-    """Candidate 0 of ``plan`` on the simulator's tick grid, as poses `(M, 4)` `[x, y, cos, sin]`.
-
-    It keeps its own poses when its interval is the tick. Otherwise it is interpolated linearly
-    (the heading unwrapped) from the anchor pose, the origin, out to its last pose.
-    """
-    poses = np.asarray(plan.poses[0], dtype=np.float64)
-    if plan.interval_ns != tick_ns:
-        source = np.arange(len(poses) + 1) * plan.interval_ns
-        target = np.arange(tick_ns, source[-1] + 1, tick_ns)
-        full = np.vstack((np.zeros((1, 3)), poses))
-        full[:, 2] = unwrap_yaws(torch.as_tensor(full[:, 2])).numpy()
-        poses = np.stack([np.interp(target, source, full[:, k]) for k in range(3)], -1)
-    return xy_yaw_to_xy_cos_sin(torch.as_tensor(poses))

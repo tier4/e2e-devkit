@@ -17,7 +17,7 @@ from e2e_devkit.common.provenance import devkit_stamp
 from e2e_devkit.common.timing import NO_TIMING, StageTimer
 from e2e_devkit.data.t4.stored import SensorRequest, StoredScene
 from e2e_devkit.data.window_id import plan_key
-from e2e_devkit.drivers.contract import StatelessDriver
+from e2e_devkit.drivers.contract import SessionDriver
 from e2e_devkit.evaluation.closed_loop.rollout import roll_out_scenes
 from e2e_devkit.evaluation.contacts.collisions import ContactKind
 from e2e_devkit.sim.batched.executors import ExecutorSpec
@@ -923,9 +923,9 @@ def test_episode_identity_uses_the_registered_recording_with_implicit_frames(tmp
 
 
 def test_a_session_driver_has_one_session_per_episode_closed_with_the_run(tmp_path):
-    from e2e_devkit.drivers.contract import SessionDriver
+    from e2e_devkit.drivers.contract import ModelDriver
 
-    class Recording(SessionDriver):
+    class Recording(ModelDriver):
         def __init__(self, base):
             super().__init__(base.planner, base.adapter)
             self.log: list[tuple[str, str | None]] = []
@@ -949,6 +949,42 @@ def test_a_session_driver_has_one_session_per_episode_closed_with_the_run(tmp_pa
 
     assert [kind for kind, _ in driver.log] == ["start", "start", "end", "end"]
     assert sorted(driver.ticks.values()) == [3 * STEPS, 3 * STEPS]
+
+
+@pytest.mark.parametrize("phase", ["start", "plan", "close"])
+def test_rollout_preserves_cancellation_when_session_cleanup_fails(tmp_path, phase, monkeypatch):
+    """A cancelled rollout must never reach the retry path as a cleanup error."""
+    directory = make_scene(tmp_path)
+    stored = StoredScene(directory, directory.relative_to(tmp_path).as_posix())
+    try:
+        episode = recorded_episodes(stored, [START], [STEPS], HISTORY)[0]
+    finally:
+        stored.close()
+    opened, closed = [], []
+
+    def start(session):
+        if phase == "start" and opened:
+            raise KeyboardInterrupt
+        opened.append(session.session_id)
+
+    def end(session):
+        closed.append(session.session_id)
+        if phase == "close" and len(closed) == 1:
+            raise KeyboardInterrupt
+        raise RuntimeError("cleanup failed")
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    driver = forward_driver()
+    monkeypatch.setattr(driver, "on_session_start", start)
+    monkeypatch.setattr(driver, "on_session_end", end)
+    if phase == "plan":
+        monkeypatch.setattr(driver, "plan_batch", interrupt)
+    with pytest.raises(KeyboardInterrupt, match="cleanup failed"):
+        roll_out_scenes(driver, [episode] * 2, CLOCK, torch.device("cpu"), history_frames=HISTORY)
+    assert len(opened) == (1 if phase == "start" else 2)
+    assert sorted(closed) == sorted(opened)
 
 
 @pytest.mark.data
@@ -1171,7 +1207,7 @@ def test_a_goal_reached_on_the_last_allowed_tick_ends_on_the_goal(tmp_path, step
     assert result["termination"].tolist() == [GOAL] and result["ticks"].tolist() == [8]
 
 
-class _BrokenDriver(StatelessDriver):
+class _BrokenDriver(SessionDriver):
     """A Driver in shape only: its drive_batch is not callable."""
 
     closed = 0
@@ -1271,7 +1307,10 @@ def test_a_non_finite_plan_is_a_failure_not_a_goal(tmp_path, monkeypatch):
 
     def drive_batch(*args, **kwargs):
         return [
-            replace(out, poses=np.full_like(out.poses, np.nan)) for out in real(*args, **kwargs)
+            replace(
+                out, planning=replace(out.planning, poses=np.full_like(out.planning.poses, np.nan))
+            )
+            for out in real(*args, **kwargs)
         ]
 
     monkeypatch.setattr(source.driver, "drive_batch", drive_batch)
@@ -1281,3 +1320,64 @@ def test_a_non_finite_plan_is_a_failure_not_a_goal(tmp_path, monkeypatch):
     assert not [job for batch in batches for job in batch.jobs]
     assert sorted(route for route, _ in failures) == sorted(row.token for row in source.rows(0, 1))
     assert all("plan poses" in error for _, error in failures), failures
+
+
+def test_replay_never_silently_replaces_a_driver_controller_with_an_executor():
+    from e2e_devkit.drivers.constant_velocity import constant_velocity_driver
+    from e2e_devkit.drivers.controllers.pure_pursuit import pure_pursuit_controller
+
+    driver = constant_velocity_driver(controller_factory=pure_pursuit_controller)
+    with pytest.raises(ValueError, match="omit driver.controller"):
+        roll_out_scenes(driver, [], CLOCK, torch.device("cpu"), history_frames=HISTORY)
+
+
+def test_rolling_start_needs_motion_and_observations_on_the_same_row(tmp_path, monkeypatch):
+    """Keep the requested span, choose a valid handover, and fail spans without one."""
+    from t4scene.data.objects import Objects, ObjectSequence
+    from t4scene.requirements import SceneRequirements
+
+    from e2e_devkit.data.t4.datalists import RangeDataList
+    from e2e_devkit.data.t4.references import RangeRef
+    from e2e_devkit.drivers.constant_velocity import ConstantVelocityAdapter
+    from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
+    from tests.fixtures.datalist import identified
+
+    directory = make_scene(tmp_path)
+    recording = directory.relative_to(tmp_path).as_posix()
+
+    def departure(scene):
+        """A moving row with no perception and a stopped row precede the handover."""
+        velocities = np.zeros_like(scene.ego.velocities_3d)
+        velocities[[31, 33], 0] = 1.0
+        frames = [Objects() if i != 31 else None for i in range(len(velocities))]
+        return replace(
+            scene,
+            ego=replace(scene.ego, velocities_3d=velocities),
+            annotations=ObjectSequence.from_frames(frames),
+        )
+
+    edit_recording(directory, departure)
+    anchors = identified(tmp_path, [(recording, 30)])
+    listing = tmp_path / "ranges.json"
+    RangeDataList(anchors.dataset, [RangeRef(recording, 30, n) for n in (4, 8)]).write(listing)
+    monkeypatch.setattr(
+        ConstantVelocityAdapter,
+        "requirements",
+        property(lambda self: SceneRequirements(fields={"ego", "annotations"})),
+    )
+    config = {
+        "input": {"data_list": str(listing)},
+        "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
+        "simulator": {"perception_mode": "replayer", "rolling_start_mps": 1.0},
+    }
+    source, rules = build_job(config, "cpu")
+    path = tmp_path / "merged"
+    run_rank(source, rules, tmp_path / "rank", 0, 1)
+    merge_ranks([tmp_path / "rank"], path)
+    (row,) = map(json.loads, (path / "segments.jsonl").read_text().splitlines())
+    assert (row["start_row"], row["model_start_row"], row["stop_row_exclusive"]) == (30, 33, 38)
+    assert "fewer than two rows" in (path / "failures.csv").read_text()
+    for invalid in (True, 0, -1, float("nan"), "1"):
+        config["simulator"]["rolling_start_mps"] = invalid
+        with pytest.raises(ValueError, match="rolling_start_mps"):
+            build_job(config, "cpu")

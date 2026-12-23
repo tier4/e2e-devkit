@@ -41,7 +41,7 @@ def _config(tmp_path, name, driver, **settings):
 def _plans():
     """The plans the recorded-reference Driver makes for the Source's Scenes, keyed by Scene."""
     scenes = Source().scenes
-    plans = Driver(device="cpu").drive_batch(scenes)
+    plans = [d.planning for d in Driver(device="cpu").drive_batch(scenes)]
     return [
         PlanningOutputs(PlanningOutputMetadata(scene.scene_metadata.scene_id), [plan])
         for plan, scene in zip(plans, scenes, strict=True)

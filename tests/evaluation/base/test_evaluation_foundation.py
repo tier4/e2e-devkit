@@ -81,7 +81,7 @@ class ModelOpenLoop:
         self.planner = planner
 
     def run(self, request):
-        prediction = self.planner.drive(request)
+        prediction = self.planner.drive(request).planning
         return EvaluationResult(
             case_id=request.scene_metadata.scene_id,
             evaluators={

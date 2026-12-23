@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import torch
@@ -14,7 +14,13 @@ from e2e_devkit.common.timestamps import ns_to_s
 from e2e_devkit.data.scene_times import scene_step_ns
 from e2e_devkit.geometry.angles import unwrap_yaws, xy_cos_sin_to_xy_yaw, xy_yaw_to_xy_cos_sin
 from e2e_devkit.geometry.arrays import float64
-from e2e_devkit.geometry.polylines import interpolate_between, interpolate_poses, poses_at_times
+from e2e_devkit.geometry.polylines import (
+    interpolate_at_frames,
+    interpolate_between,
+    interpolate_poses,
+    poses_at_times,
+    segment_lengths,
+)
 from e2e_devkit.geometry.transforms import pose_to_local
 
 if TYPE_CHECKING:
@@ -41,10 +47,11 @@ def resample_poses(
     and the anchor is a known knot at time zero. A grid reaching beyond the poses holds the last
     pose unless `extrapolate`.
     """
-    times = torch.arange(1, count + 1, dtype=torch.float64, device=poses.device) * ns_to_s(
-        target_interval_ns
+    # Keep both relative grids in ns. Rounding to seconds can flip low-speed decisions.
+    times = (
+        torch.arange(1, count + 1, dtype=torch.float64, device=poses.device) * target_interval_ns
     )
-    return poses_at_times(poses, ns_to_s(interval_ns), times, extrapolate=extrapolate)
+    return poses_at_times(poses, interval_ns, times, extrapolate=extrapolate)
 
 
 def _require_horizon(plan: PlanningOutput, count: int, interval_ns: int, extrapolate: bool) -> None:
@@ -96,6 +103,7 @@ def resample_plans(
             interval_ns,
             extrapolate=extrapolate,
         )
+        motion = _resample_motion(plans, members, source_ns, count, interval_ns)
         for (index, _), own in zip(
             members, poses.split([len(source) for _, source in members]), strict=True
         ):
@@ -106,8 +114,41 @@ def resample_plans(
                 own if tensor else own.numpy(),
                 plan.scores,
                 plan.turn_indicator,
+                **motion.get(index, {}),
             )
     return resampled
+
+
+def _resample_motion(plans, members, source_ns, count, interval_ns):
+    """Batch optional scalar targets by array type. Hold the first and last knot outside the grid."""
+    columns = {}
+    for index, _ in members:
+        plan = plans[index]
+        for name in ("longitudinal_velocity_mps", "acceleration_mps2", "front_wheel_angle_rad"):
+            values = getattr(plan, name)
+            if values is None:
+                continue
+            tensor = isinstance(values, torch.Tensor)
+            column = values if tensor else float64(values)
+            columns.setdefault((tensor, column.device, column.dtype), []).append(
+                (index, name, column)
+            )
+    targets = {}
+    for (tensor, device, _), group in columns.items():
+        values = torch.cat([v for _, _, v in group])
+        places = (
+            torch.arange(1, count + 1, device=device, dtype=torch.float64) * interval_ns / source_ns
+            - 1
+        )
+        lengths = torch.full((len(values),), values.shape[1], device=device)
+        sampled = interpolate_at_frames(values[..., None], places.expand(len(values), -1), lengths)[
+            ..., 0
+        ]
+        for (index, name, _), rows in zip(
+            group, sampled.split([len(v) for _, _, v in group]), strict=True
+        ):
+            targets.setdefault(index, {})[name] = rows if tensor else rows.numpy()
+    return targets
 
 
 def _checked_poses(values: np.ndarray | torch.Tensor | None) -> np.ndarray | torch.Tensor:
@@ -380,3 +421,107 @@ def future_poses(
             times, kept, float64(target_times).expand(len(times), -1)
         ).numpy()
     return out
+
+
+PLAN_WIDTH = 7
+"""The columns of a published plan: `[x, y, cos, sin, speed, acceleration, front wheel angle]`."""
+
+
+def published_predictions(
+    outputs: Sequence[PlanningOutput], tick_ns: int, device: torch.device
+) -> torch.Tensor:
+    """Publish each selected candidate on a common tick grid, batched by grid and available fields."""
+    if not outputs:
+        raise ValueError("publishing requires a nonempty batch of plans")
+    steps = plan_horizon_ns(outputs[0]) // tick_ns
+    if not steps:
+        raise ValueError("a replay plan must cover at least one tick")
+    groups: dict[tuple, list[int]] = {}
+    for row, plan in enumerate(outputs):
+        if plan_horizon_ns(plan) // tick_ns != steps:
+            raise ValueError("every replay plan in a batch must cover the same number of ticks")
+        # Optional columns may use different backends even for matching poses.
+        fields = (
+            plan.poses,
+            plan.longitudinal_velocity_mps,
+            plan.acceleration_mps2,
+            plan.front_wheel_angle_rad,
+        )
+        sources = tuple(
+            None if v is None else (v.device if isinstance(v, torch.Tensor) else type(v), v.dtype)
+            for v in fields
+        )
+        key = (plan.interval_ns, plan.poses.shape[1], sources)
+        groups.setdefault(key, []).append(row)
+    ordered, batches = [], []
+    for (interval, *_), rows in groups.items():
+        # Resampling is local to each candidate. Stack the selected candidates
+        # on a relative clock so no absolute timestamps enter floating point.
+        selected = PlanningOutput(
+            0,
+            interval,
+            # The placed executor thresholds metre-scale differences after interpolation.
+            # Preserve the original replay grid's float64 pose arithmetic.
+            _selected([outputs[i].poses for i in rows], device, dtype=torch.float64),
+            longitudinal_velocity_mps=_selected(
+                [outputs[i].longitudinal_velocity_mps for i in rows], device
+            ),
+            acceleration_mps2=_selected([outputs[i].acceleration_mps2 for i in rows], device),
+            front_wheel_angle_rad=_selected(
+                [outputs[i].front_wheel_angle_rad for i in rows], device
+            ),
+        )
+        sampled = resample_plan(selected, steps, tick_ns)
+        published = published_plans(
+            xy_yaw_to_xy_cos_sin(cast(torch.Tensor, sampled.poses)),
+            ns_to_s(tick_ns),
+            speed=cast(torch.Tensor | None, sampled.longitudinal_velocity_mps),
+            acceleration=cast(torch.Tensor | None, sampled.acceleration_mps2),
+            front_wheel_angle=cast(torch.Tensor | None, sampled.front_wheel_angle_rad),
+        )
+        if len(groups) == 1:
+            return published
+        ordered.extend(rows)
+        batches.append(published)
+    return torch.cat(batches).index_select(0, torch.as_tensor(ordered, device=device).argsort())
+
+
+def _selected(values, device, *, dtype=None):
+    """Collect candidate zero of each input on the simulator device, with one transfer per column."""
+    if values[0] is None:
+        return None
+    selected = [value[0] for value in values]
+    if torch.is_tensor(selected[0]):
+        batch = torch.stack(selected)
+    else:
+        batch = torch.from_numpy(np.stack(selected))
+    return batch.to(device=device, dtype=dtype or torch.promote_types(batch.dtype, torch.float32))
+
+
+def published_plans(
+    plans: torch.Tensor,
+    dt: float,
+    *,
+    speed: torch.Tensor | None = None,
+    acceleration: torch.Tensor | None = None,
+    front_wheel_angle: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Publish local poses (B,T,4) and optional motion (B,T) as [x,y,cos,sin,speed,acceleration,front wheel angle].
+
+    Absent speed uses segment distance from the preceding pose (the origin
+    for the first). Absent acceleration uses the resulting speed's forward
+    difference and zero at the end. Absent front wheel angle defaults to zero.
+    """
+    if speed is None:
+        points = torch.nn.functional.pad(plans[..., :2], (0, 0, 1, 0))
+        speed = segment_lengths(points) / dt
+    if acceleration is None:
+        acceleration = torch.cat(
+            ((speed[:, 1:] - speed[:, :-1]) / dt, torch.zeros_like(speed[:, :1])), dim=1
+        )
+    if front_wheel_angle is None:
+        front_wheel_angle = torch.zeros_like(speed)
+    return torch.cat(
+        (plans[..., :4], torch.stack((speed, acceleration, front_wheel_angle), dim=-1)),
+        dim=-1,
+    )

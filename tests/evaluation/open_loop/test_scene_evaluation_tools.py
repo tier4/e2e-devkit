@@ -15,7 +15,7 @@ from t4scene.data.route import RouteSequence
 
 from e2e_devkit.cli import main
 from e2e_devkit.common.launch import RankInfo, write_rank_record
-from e2e_devkit.drivers.contract import StatelessDriver
+from e2e_devkit.drivers.contract import SessionDriver
 from e2e_devkit.evaluation.base.evaluator import EvaluatorInput, EvaluatorResult
 from e2e_devkit.evaluation.base.result import EvaluationResult
 from e2e_devkit.evaluation.evaluators.behavior.arrival import ArrivalEvaluator
@@ -53,13 +53,14 @@ def draw_in_a_thread(monkeypatch, draw):
     monkeypatch.setattr(visualization, "draw_case", draw)
 
 
-class Planner(StatelessDriver):
+class Planner(SessionDriver):
     def __init__(self):
+        super().__init__()
         self.calls = []
 
     requirements = EGO_HISTORY
 
-    def drive_batch(self, scenes):
+    def plan_batch(self, scenes, sessions, *, model_batch=None):
         self.calls.append(scenes)
         return [prediction(scene=scene) for scene in scenes]
 
@@ -947,12 +948,12 @@ class Source:
         return T4Scene(self.sample_metadata(index), np.arange(111, dtype=np.int64)*100000000,
             30, ego=EgoSequence.from_planar(poses=np.zeros((111, 3))))
     def close(self): pass
-from e2e_devkit.drivers.contract import StatelessDriver
-class Planner(StatelessDriver):
-    def __init__(self, *, device): self.device = device
+from e2e_devkit.drivers.contract import SessionDriver
+class Planner(SessionDriver):
+    def __init__(self, *, device): super().__init__(); self.device = device
     requirements = SceneRequirements(fields=frozenset({"ego"}), history_frames=30)
 
-    def drive_batch(self, scenes):
+    def plan_batch(self, scenes, sessions, *, model_batch=None):
         return [
             PlanningOutput(
                 int(scene.timestamps_ns[scene.current_index]), 100_000_000, np.zeros((1, 80, 3))
@@ -1694,10 +1695,10 @@ def test_interrupted_rerun_cannot_merge_previous_completion(tmp_path, monkeypatc
         def close(self):
             pass
 
-    class Planner(StatelessDriver):
+    class Planner(SessionDriver):
         requirements = EGO_HISTORY
 
-        def drive_batch(self, scenes):
+        def plan_batch(self, scenes, sessions, *, model_batch=None):
             return [prediction(1, scene) for scene in scenes]
 
     monkeypatch.setattr(
@@ -1750,12 +1751,12 @@ def test_prefetch_overlaps_inference_and_confines_source_lifetime(tmp_path, monk
         def close(self):
             threads.append(get_ident())
 
-    class Model(StatelessDriver):
+    class Model(SessionDriver):
         calls = 0
 
         requirements = EGO_HISTORY
 
-        def drive_batch(self, scenes):
+        def plan_batch(self, scenes, sessions, *, model_batch=None):
             assert get_ident() == main_thread
             if self.calls == 0:
                 assert second_loaded.wait(5), "next batch was not read during inference"
@@ -1838,12 +1839,12 @@ def test_background_drawing_overlaps_next_inference_and_records_failure(tmp_path
         def close(self):
             pass
 
-    class Model(StatelessDriver):
+    class Model(SessionDriver):
         calls = 0
 
         requirements = EGO_HISTORY
 
-        def drive_batch(self, scenes):
+        def plan_batch(self, scenes, sessions, *, model_batch=None):
             if self.calls == 1:
                 try:
                     assert started.wait(5), "drawing should already run in background"
@@ -2558,12 +2559,13 @@ def test_merge_requires_the_rank_case_records_to_match_its_summary(tmp_path, sav
     assert not (tmp_path / "report.json").exists()
 
 
-class _PoisonedPlanner(StatelessDriver):
+class _PoisonedPlanner(SessionDriver):
     """Fails any batch holding the Scene `poison`, in `drive_batch` or, with `prepares`, in
     `prepare_batch`.
     """
 
     def __init__(self, poison, prepares):
+        super().__init__()
         self.poison, self.prepares = poison, prepares
         if prepares:
             self.prepare_batch = self._prepare
@@ -2573,7 +2575,7 @@ class _PoisonedPlanner(StatelessDriver):
             raise RuntimeError("bad input")
         return {"count": len(scenes)}
 
-    def drive_batch(self, scenes, **kwargs):
+    def plan_batch(self, scenes, sessions, **kwargs):
         if self.poison in scenes and not self.prepares:
             raise RuntimeError("bad input")
         assert not self.prepares or kwargs["model_batch"]["count"] == len(scenes)

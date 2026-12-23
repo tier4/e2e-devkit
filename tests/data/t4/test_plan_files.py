@@ -265,7 +265,7 @@ def test_every_scene_gets_its_own_straight_line_plan_in_order():
         scene_moving("b", (3.0, 4.0)),
         scene_moving("c", (0, 0)),
     ]
-    plans = driver.drive_batch(scenes)
+    plans = [d.planning for d in driver.drive_batch(scenes)]
     assert [plan.timestamp_ns for plan in plans] == [100_000_000] * 3
     times = 0.1 * np.arange(1, 5)
     expected = [(10.0, 0.0), (3.0, 4.0), (0.0, 0.0)]
@@ -283,6 +283,10 @@ def test_a_scene_without_the_ego_is_refused():
 
 
 def test_the_plan_is_spaced_by_the_scenes_own_interval():
-    (plan,) = factory(SPEC, device="cpu").drive_batch([scene_moving("a", (10.0, 0.0), 200_000_000)])
+    plan = (
+        factory(SPEC, device="cpu")
+        .drive_batch([scene_moving("a", (10.0, 0.0), 200_000_000)])[0]
+        .planning
+    )
     assert plan.interval_ns == 200_000_000
     np.testing.assert_allclose(plan.poses[0, :, 0], 10.0 * 0.2 * np.arange(1, 5), atol=1e-6)

@@ -224,7 +224,9 @@ def grouped_box_clearance(
     return out
 
 
-def boxes_near(first: torch.Tensor, second: torch.Tensor, distance: float) -> torch.Tensor:
+def boxes_near(
+    first: torch.Tensor, second: torch.Tensor, distance: float | torch.Tensor
+) -> torch.Tensor:
     """Return whether boxes with corners `(..., 4, 2)`, broadcast against each other, may come within `distance` of each other.
 
     The test is that their circumscribed circles do. It never misses a pair `box_clearance` puts

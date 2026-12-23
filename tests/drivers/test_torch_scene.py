@@ -52,12 +52,12 @@ def test_scene_window_plan_execution_graph(device):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("driver_name", ["ModelDriver", "SessionDriver"])
-def test_driver_composition_preserves_observation_and_planner_gradients(device, driver_name):
+@pytest.mark.parametrize("session_id", [None, "rollout"])
+def test_driver_composition_preserves_observation_and_planner_gradients(device, session_id):
     from t4scene.requirements import SceneRequirements
 
     from e2e_devkit.data.window_id import plan_key
-    from e2e_devkit.drivers.contract import ModelDriver, PlannerDataAdapter, SessionDriver
+    from e2e_devkit.drivers.contract import ModelDriver, PlannerDataAdapter
     from e2e_devkit.drivers.contract import Planner as BasePlanner
 
     speed = torch.tensor(2.0, dtype=torch.float64, device=device, requires_grad=True)
@@ -97,10 +97,10 @@ def test_driver_composition_preserves_observation_and_planner_gradients(device, 
             steps = times.new_tensor([1, 2])
             return batch["poses"][:, None, :] * steps[None, :, None] * gain
 
-    driver = {"ModelDriver": ModelDriver, "SessionDriver": SessionDriver}[driver_name](
-        Planner(), Adapter()
-    )
-    output = driver.drive(scene)
+    driver = ModelDriver(Planner(), Adapter())
+    if session_id:
+        driver.start_session(session_id)
+    output = driver.drive(scene, session_id).planning
     assert output.timestamp_ns == 200_000_000
     trajectory = output.poses[0]
     assert trajectory.dtype == poses.dtype
@@ -111,6 +111,44 @@ def test_driver_composition_preserves_observation_and_planner_gradients(device, 
     torch.testing.assert_close(gain.grad, times.new_tensor(12))
     torch.testing.assert_close(scene.ego.poses, poses)
     assert len(scene.timestamps_ns) == 4
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+def test_control_tracks_a_frozen_reference_from_a_tensor_scene(device):
+    """A CPU controller can follow a differentiable plan without keeping its graph."""
+    from t4scene.data.ego import EgoShape
+
+    from e2e_devkit.drivers.contract import DecisionRequest, SessionDriver
+    from e2e_devkit.drivers.controllers.pure_pursuit import pure_pursuit_controller
+
+    class StraightDriver(SessionDriver):
+        def plan_batch(self, scenes, sessions, *, model_batch=None):
+            """Advance by the measured displacement over the last interval."""
+            return [ego_plan(scene.ego.poses.diff(dim=0), scene) for scene in scenes]
+
+    poses = torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], device=device, requires_grad=True)
+    scene = T4Scene(
+        SceneMetadata("driver"),
+        torch.tensor([0, 100_000_000], device=device),
+        1,
+        ego=EgoSequence(
+            poses_3d=_ego_pose_matrices(poses),
+            velocities_3d=torch.tensor([[7.0, 0, 0]] * 2, device=device, requires_grad=True),
+            shape=EgoShape(wheel_base=2.7, base_link_to_rear_axle=0.0),
+        ),
+        global_origin_3d=np.eye(4),
+    )
+    driver = StraightDriver(controller_factory=pure_pursuit_controller)
+    session = driver.start_session("rollout")
+    result = driver.drive(scene, "rollout", request=DecisionRequest(control=True))
+    assert result.control.timestamp_ns == 100_000_000
+    assert scene.timestamps_ns.device.type == device
+    assert result.control.acceleration_mps2 == pytest.approx(3.0)
+    assert not session.reference.world_from_ego.requires_grad
+    assert session.reference.world_from_ego.device.type == "cpu"
+    result.planning.poses.sum().backward()
+    assert poses.grad is not None
+    driver.close()
 
 
 @pytest.mark.parametrize("extrapolate", [False, True])
@@ -314,3 +352,25 @@ def test_single_frame_rendering_does_not_export_history_sensors(renderer, device
     np.testing.assert_array_equal(render(scene), expected)
     assert history_camera.image is history_image
     assert scene.lidar[0].lidar_pc is history_cloud
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_resampled_motion_tracks_every_candidate_and_preserves_gradients(device):
+    """Motion starts at the first sample and holds at the ends, even on a finer grid."""
+    from t4scene import PlanningOutput
+
+    speed = torch.tensor([[2.0, 4.0], [-1.0, -2.0]], device=device, requires_grad=True)
+    plan = PlanningOutput(
+        42,
+        100_000_000,
+        torch.zeros(2, 2, 3, device=device),
+        longitudinal_velocity_mps=speed,
+        front_wheel_angle_rad=speed * 0.1,
+    )
+    sampled = resample_plan(plan, 5, 50_000_000, extrapolate=True)
+    expected = speed.new_tensor([[2.0, 2.0, 3.0, 4.0, 4.0], [-1.0, -1.0, -1.5, -2.0, -2.0]])
+    torch.testing.assert_close(sampled.longitudinal_velocity_mps, expected)
+    torch.testing.assert_close(sampled.front_wheel_angle_rad, expected * 0.1)
+    assert sampled.acceleration_mps2 is None
+    sampled.longitudinal_velocity_mps.sum().backward()
+    torch.testing.assert_close(speed.grad, torch.full_like(speed, 2.5))

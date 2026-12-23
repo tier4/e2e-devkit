@@ -73,7 +73,7 @@ def _drive(executor: PurePursuitExecutor, speed: float, steps: int, offset: floa
             0.0,
             {
                 "lookahead_s": None,
-                "longitudinal": "autoware",
+                "longitudinal": "pid",
                 "controller_speed_lag_s": 0.14,
                 "accel_lag_s": 0.2,
             },
@@ -128,3 +128,31 @@ def test_executor_spec_history_covers_what_the_simulator_and_executor_read() -> 
     assert ExecutorSpec("pure_pursuit").history_frames == 2
     assert ExecutorSpec("placed").history_frames == 4
     assert ExecutorSpec("placed", {"half_window": 7}).history_frames == 7
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+def test_pid_restarts_only_the_reassigned_vehicle(device):
+    """A replacement starts at rest while the other row keeps its accumulated acceleration."""
+    vehicle = VEHICLE.repeat(2, 1).to(device)
+    executor = PurePursuitExecutor(
+        vehicle, longitudinal="pid", controller_speed_lag_s=0.14, accel_lag_s=0.2, steer_delay_s=0.2
+    )
+    pose = vehicle.new_tensor([[0, 0, 1, 0]]).repeat(2, 1)
+    speed = vehicle.new_zeros(2)
+    history = pose[:, None].repeat(1, 2, 1)
+    step = torch.zeros(2, dtype=torch.long, device=device)
+    plan = _local_plan(4.0, 0.05).to(device).expand(2, -1, -1)
+    for tick in range(5):
+        if tick == 4:
+            executor.restart(torch.tensor([True, False], device=device), vehicle[:1])
+            speed[0] = 0
+            history[0] = pose[0]
+        world = pose_to_world(plan, pose[:, None])
+        pose, speed = step_executor(executor, pose, speed, world, step, history, DT)
+        history = torch.stack([history[:, -1], pose], 1)
+        if tick == 0:
+            initial_speed = speed[0].clone()
+        if tick == 3:
+            continuing_speed = speed[1].clone()
+    torch.testing.assert_close(speed[0], initial_speed)
+    assert speed[1] > continuing_speed > initial_speed > 0

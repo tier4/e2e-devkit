@@ -1,79 +1,86 @@
 """The driver contract: what every job calls a driver with, and the model driver most are.
 
-A job (open loop, closed loop, latency) holds a :class:`Driver`: a name, its Scene requirements,
-the sensors it reads, whether it runs torch, ``drive_batch`` and the session hooks. Optional
-capabilities let the open-loop job prepare work ahead (:class:`PreparesInputs`,
-:class:`PreparesMaps`), tell a driver its rank (:class:`BindsRank`), hand it the Source's
-stored-OSM lookup (:class:`BindsMapResources`) and close it (:class:`Closes`). A Source's
-capabilities are in ``data.contract``.
-
-:class:`ModelDriver` is the Driver a model integration builds: a :class:`Planner` that runs the
-model and a :class:`PlannerDataAdapter` that converts between the Scene and the model.
-:class:`SessionDriver` adds per-rollout state, and :class:`StatelessDriver` gives a driver without
-a model the members it does not use. :func:`observation` is the part of a Scene a driver may see.
+SessionDriver owns planning and control decisions. ModelDriver supplies a Planner and data
+adapter. A plan-only call needs no persistent session.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Protocol, Union, runtime_checkable
+from typing import Any, Protocol, Union, runtime_checkable
 
 import torch
-from t4scene import PlanningOutput, T4Scene
+from t4scene import ControlOutput, PlanningOutput, T4Scene
 from t4scene.data.model_data import ModelData
 from t4scene.protobuf import t4_scene_pb2 as pb
 from t4scene.requirements import SceneRequirements
 
 from e2e_devkit.data.t4.stored import NO_SENSORS, SensorRequest
 from e2e_devkit.data.window_id import plan_key
+from e2e_devkit.drivers.controllers.contract import Controller, ControlReference, control_at_tick
 
 ModelInput = dict[str, Any]
 ModelBatch = dict[str, Any]
 
 
-@runtime_checkable
-class Driver(Protocol):
-    """What every job calls a driver with.
+@dataclass(frozen=True, kw_only=True)
+class DecisionRequest:
+    """The decisions due for one observation on the caller's clock."""
 
-    ``name`` labels its results; ``requirements`` are the Scene fields and frames it reads;
-    ``sensors`` the images and sweeps a closed-loop or replay job decodes for it; ``runs_torch``
-    whether it runs a torch model (GPU scoring, which captures CUDA graphs, does not overlap
-    one). ``drive_batch`` returns one plan per Scene, anchored at its decision time, and
-    ``session_ids`` names each Scene's open rollout, or ``None``; a stateless driver keeps no
-    session and ignores them.
-    """
+    plan: bool = True
+    control: bool = False
+
+
+@dataclass(frozen=True, eq=False)
+class DriverOutput:
+    """New decisions only. A held reference is private to the session."""
+
+    planning: PlanningOutput | None = None
+    control: ControlOutput | None = None
+
+
+@dataclass(frozen=True)
+class ControllerInfo:
+    """Controller metadata needed before a simulator opens the first session."""
 
     name: str
     requirements: SceneRequirements
-    sensors: SensorRequest
-    runs_torch: bool
+    period_ns: int | None
+
+
+ControllerFactory = Callable[[], Controller]
+
+
+@runtime_checkable
+class Driver(Protocol):
+    """One decision per input Scene. Omitting requests means planning only."""
+
+    name: str
+    controller_info: ControllerInfo | None
+
+    @property
+    def requirements(self) -> SceneRequirements: ...
+
+    @property
+    def sensors(self) -> SensorRequest: ...
+
+    @property
+    def runs_torch(self) -> bool: ...
 
     def drive_batch(
-        self, scenes: Sequence[T4Scene], session_ids: Sequence[str | None] | None = None
-    ) -> list[PlanningOutput]: ...
+        self,
+        scenes: Sequence[T4Scene],
+        session_ids: Sequence[str | None] | None = None,
+        *,
+        requests: Sequence[DecisionRequest] | None = None,
+    ) -> list[DriverOutput]: ...
 
-    def start_session(self, session_id: str) -> Any: ...
+    def start_session(self, session_id: str) -> DriverSession: ...
 
     def close_session(self, session_id: str) -> None: ...
-
-
-class StatelessDriver:
-    """The Driver members a driver without a model or sessions need not write itself: no Scene
-    requirements, no sensors, no torch model and no sessions. Subclass it, set ``name`` and
-    override what differs, and implement ``drive_batch``."""
-
-    name = "driver"
-    requirements = SceneRequirements()
-    sensors = NO_SENSORS
-    runs_torch = False
-
-    def start_session(self, session_id: str) -> None:
-        """It keeps no session."""
-
-    def close_session(self, session_id: str) -> None:
-        """It keeps no session."""
 
 
 @runtime_checkable
@@ -100,8 +107,7 @@ class BindsRank(Protocol):
 
 @runtime_checkable
 class Closes(Protocol):
-    """A driver that holds resources, closed once by the job that built it, also when the job
-    fails."""
+    """A driver or controller closed by its owner on both success and failure."""
 
     def close(self) -> None: ...
 
@@ -180,6 +186,16 @@ class PlannerDataAdapter(ABC):
         if not isinstance(output, PlanningOutput):
             raise TypeError("adapter must return PlanningOutput plans")
         output.validate()
+
+    def validate_outputs(self, outputs: Sequence[PlanningOutput]) -> None:
+        """Run the SDK batch check unless the adapter supplies per-plan constraints."""
+        if type(self).validate_output is not PlannerDataAdapter.validate_output:
+            for output in outputs:
+                self.validate_output(output)
+            return
+        if not all(isinstance(output, PlanningOutput) for output in outputs):
+            raise TypeError("adapter must return PlanningOutput plans")
+        PlanningOutput.validate_batch(outputs)
 
     @abstractmethod
     def collate_inputs(self, inputs: Sequence[ModelInput]) -> ModelBatch:
@@ -302,130 +318,133 @@ def _move_to_device(value: Any, device: torch.device) -> Any:
     return value
 
 
-class ModelDriver:
-    """A :class:`Driver` made of a Planner and its data adapter, for independent Scene calls.
+@dataclass
+class DriverSession:
+    """One rollout's planner state, anchored reference and optional controller."""
 
-    The adapter owns input selection, validation and output decoding; the planner runs the
-    model. Use :class:`SessionDriver` for rollouts that keep state.
+    session_id: str | None
+    state: dict[str, Any] = field(default_factory=dict)
+    reference: ControlReference | None = None
+    controller: Controller | None = None
+
+
+@contextmanager
+def driver_cleanup() -> Iterator[Callable[..., None]]:
+    """Defer ordinary close errors so they cannot mask a job failure or cancellation."""
+    failures: list[Exception] = []
+
+    def close(callback: Callable[..., None], *args: object) -> None:
+        """Let ExitStack propagate cancellation even when another close hook fails."""
+        try:
+            callback(*args)
+        except Exception as error:
+            failures.append(error)
+
+    def on_exit(callback: Callable[..., None], *args: object) -> None:
+        """Register a Driver or session close hook for reverse-order teardown."""
+        callbacks.callback(close, callback, *args)
+
+    try:
+        with ExitStack() as callbacks:
+            yield on_exit
+    except BaseException as primary:
+        for failure in failures:
+            primary.add_note(f"Driver cleanup also failed: {failure}")
+        if failures and primary.__cause__ is None:
+            raise primary from failures[0]
+        raise
+    if failures:
+        raise RuntimeError(f"Driver cleanup failed: {failures[0]}") from failures[0]
+
+
+def _close_controller(controller: object) -> None:
+    if isinstance(controller, Closes):
+        controller.close()
+
+
+class SessionDriver:
+    """Implement plan_batch for the subset due for planning.
+
+    Unnamed observations have temporary planning state. A named session owns its
+    controller until close_session or retry. Calls on one worker are serialized.
     """
 
-    def __init__(self, planner: Planner, adapter: PlannerDataAdapter, name: str = "driver") -> None:
-        self.planner = planner
-        self.adapter = adapter
-        self.name = name
-
-    @property
-    def runs_torch(self) -> bool:
-        """Whether the planner runs a torch model (`Planner.runs_torch`)."""
-        return self.planner.runs_torch
+    name = "driver"
+    # A stateful planner (e.g. a warm-started solver) cannot roll back a failed batch.
+    planning_advances_session = False
+    controller_info: ControllerInfo | None = None
 
     @property
     def requirements(self) -> SceneRequirements:
-        return self.adapter.requirements
+        return SceneRequirements()
 
     @property
     def sensors(self) -> SensorRequest:
-        """The images and sweeps a closed-loop or replay job reads: the adapter's."""
-        return self.adapter.sensors
+        return NO_SENSORS
 
-    def drive(self, scene: T4Scene) -> PlanningOutput:
-        return self.drive_batch([scene])[0]
+    @property
+    def runs_torch(self) -> bool:
+        return False
 
-    def start_session(self, session_id: str) -> Any:
-        """Open the session of one rollout; a stateless driver keeps none."""
+    def __init__(self, *, controller_factory: ControllerFactory | None = None) -> None:
+        self._sessions: dict[str, DriverSession] = {}
+        self._controller_factory = controller_factory
+        # The native clock may only be known after loading controller parameters.
+        # Reserve the instance used for preflight for the first session.
+        self._ready = controller_factory() if controller_factory is not None else None
+        if self._ready is not None:
+            self.controller_info = ControllerInfo(
+                self._ready.name, self._ready.requirements, self._ready.period_ns
+            )
 
-    def close_session(self, session_id: str) -> None:
-        """Close the session of one rollout; a stateless driver keeps none."""
-
-    def drive_batch(
+    def plan_batch(
         self,
         scenes: Sequence[T4Scene],
-        session_ids: Sequence[str | None] | None = None,
+        sessions: Sequence[DriverSession],
         *,
         model_batch: ModelBatch | None = None,
     ) -> list[PlanningOutput]:
-        """Plan every Scene, one plan each, in order.
-
-        ``model_batch`` is optional adapter input prepared for these same Scenes. A stateless
-        driver ignores ``session_ids``, the open session of each Scene.
-        """
-        del session_ids
-        return self._plan_scenes(scenes, model_batch) if scenes else []
-
-    def _plan_scenes(
-        self, scenes: Sequence[T4Scene], model_batch: ModelBatch | None = None
-    ) -> list[PlanningOutput]:
-        batch = self.adapter.build_input_batch(scenes) if model_batch is None else model_batch
-        plans = self.predict_batch(batch)
-        if len(plans) != len(scenes):
-            raise ValueError(
-                f"{type(self.planner).__name__} returned {len(plans)} plans for {len(scenes)} scenes"
-            )
-        for plan, scene in zip(plans, scenes, strict=True):
-            if int(plan.timestamp_ns) != plan_key(scene)[1]:
-                raise ValueError("a fresh plan must be anchored at its Scene's decision time")
-        return plans
-
-    def predict_batch(self, batch: ModelBatch) -> list[PlanningOutput]:
-        """Execute prepared inputs and return checked plans.
-
-        CPU workers must use adapter.build_input before collation. Prepared inputs
-        carry the adapter's conversion context; this method cannot validate Scene
-        coverage or compare batch size to an independent Scene count.
-        """
-        plans = self.adapter.convert_output(self.planner.plan_batch(batch), batch)
-        for plan in plans:
-            self.adapter.validate_output(plan)
-        return plans
-
-
-@dataclass
-class DriverSession:
-    """State a driver keeps across the ticks of one rollout.
-
-    alpasim keys its sessions by ``session_uuid``; here a session is opened per
-    recording or rollout with :meth:`SessionDriver.start_session`.  A stateless call
-    to :meth:`SessionDriver.drive` gets a throwaway session.
-    """
-
-    #: ``None`` for the throwaway session of a stateless call.
-    session_id: Optional[str]
-    #: Number of completed :meth:`SessionDriver.drive` calls in this session.
-    tick: int = 0
-    #: Free-form per-session state owned by the driver (feature caches, RNGs, ...).
-    state: Dict[str, Any] = field(default_factory=dict)
-
-
-class SessionDriver(ModelDriver):
-    """Add per-rollout state and lifecycle hooks to the shared planning path.
-
-    Use one instance per worker. Hooks must not mutate sessions until on_tick,
-    and on_tick must not fail; arbitrary hook side effects cannot be rolled back.
-
-    The runner or service opens and closes sessions. Hooks receive policy state;
-    it is not automatically passed to the Planner or adapter. The inherited
-    predict_batch executes prepared inputs without session hooks or tick updates.
-    """
-
-    def __init__(self, planner: Planner, adapter: PlannerDataAdapter, name: str = "driver") -> None:
-        super().__init__(planner, adapter, name)
-        self._sessions: Dict[str, DriverSession] = {}
+        """Plan the selected rows in order, optionally using their prepared inputs."""
+        raise NotImplementedError
 
     def start_session(self, session_id: str) -> DriverSession:
-        """Open (or reset) the session for one rollout."""
-        if session_id in self._sessions:
-            self.close_session(session_id)
-        session = DriverSession(session_id=session_id)
-        # Registered only once initialised: a failed hook leaves no session behind.
-        self.on_session_start(session)
+        """Open a rollout with independent model and controller state."""
+        self.close_session(session_id)
+        session = DriverSession(session_id)
+        if self._controller_factory is not None:
+            controller = self._ready if self._ready is not None else self._controller_factory()
+            self._ready = None
+            if any(s.controller is controller for s in self._sessions.values()):
+                raise ValueError("controller factory must create a distinct controller per session")
+            session.controller = controller
+        try:
+            if session.controller is not None:
+                c = session.controller
+                if ControllerInfo(c.name, c.requirements, c.period_ns) != self.controller_info:
+                    raise ValueError("controller metadata changed between sessions")
+            self.on_session_start(session)
+        except BaseException:
+            with driver_cleanup() as on_exit:
+                on_exit(_close_controller, session.controller)
+                raise
         self._sessions[session_id] = session
         return session
 
     def close_session(self, session_id: str) -> None:
-        """Drop a session; closing an unknown one is a no-op."""
+        """Release a session even if its planner's cleanup fails."""
         session = self._sessions.pop(session_id, None)
         if session is not None:
-            self.on_session_end(session)
+            with driver_cleanup() as on_exit:
+                on_exit(_close_controller, session.controller)
+                self.on_session_end(session)
+
+    def close(self) -> None:
+        """Close unclaimed controllers and sessions left by an interrupted rollout."""
+        with driver_cleanup() as on_exit:
+            on_exit(_close_controller, self._ready)
+            self._ready = None
+            for sid in self._sessions:
+                on_exit(self.close_session, sid)
 
     def get_session(self, session_id: str) -> DriverSession:
         try:
@@ -455,8 +474,9 @@ class SessionDriver(ModelDriver):
         future rows and opaque model_data. Model visibility belongs to the
         adapter; this hook does not receive the adapter's selected observation.
 
-        A final plan cannot be anchored after this tick. An older cached plan keeps its
-        original time and coordinates, which the strategy must account for when reusing it.
+        A final plan cannot be anchored after this tick. Only planning-only sessions may
+        reuse a cached plan with its original time and coordinates. Control requires a fresh
+        reference.
 
         May fail, but must not change ``session``: it runs before the batch is
         known to succeed. Record per-session state in :meth:`on_tick`.
@@ -464,99 +484,204 @@ class SessionDriver(ModelDriver):
         del scene, session
         return plan
 
+    def validate_plans(self, results: Sequence[PlanningOutput]) -> None:
+        """Validate postprocessed plans before any session advances."""
+        PlanningOutput.validate_batch(results)
+
     def on_tick(self, session: DriverSession, plan: PlanningOutput, scene: T4Scene) -> None:
         """Hook: update per-session state from one accepted plan.
 
         scene is the complete caller-supplied Scene, as passed to finish.
         It can include recorded future rows and opaque model_data. A hook that
         builds model inputs must use the adapter's observation policy.
-        Called for every scene once the whole batch has produced its outputs,
-        just before ``session.tick`` advances.  Keep it to state updates that
-        cannot fail.
+        Called for each new plan after the whole batch has produced its outputs.
+        Keep it to state updates that cannot fail.
         """
 
-    def drive(self, scene: T4Scene, session_id: Optional[str] = None) -> PlanningOutput:
-        """Plan from one scene.
-
-        :param scene: an assembled window; rows after its current index are
-            selected by the adapter before model input construction.
-        :param session_id: an open session, or ``None`` for a stateless call.
-        """
-        return self.drive_batch([scene], None if session_id is None else [session_id])[0]
+    def drive(
+        self,
+        scene: T4Scene,
+        session_id: str | None = None,
+        *,
+        request: DecisionRequest = DecisionRequest(),
+    ) -> DriverOutput:
+        """Decide for one Scene with the same contract as drive_batch."""
+        return self.drive_batch([scene], [session_id], requests=[request])[0]
 
     def drive_batch(
         self,
         scenes: Sequence[T4Scene],
-        session_ids: Optional[Sequence[Optional[str]]] = None,
+        session_ids: Sequence[str | None] | None = None,
+        *,
+        requests: Sequence[DecisionRequest] | None = None,
+        model_batch: ModelBatch | None = None,
+    ) -> list[DriverOutput]:
+        """Batch due plans once, then track their references with current feedback."""
+        ids = [None] * len(scenes) if session_ids is None else session_ids
+        due = [DecisionRequest()] * len(scenes) if requests is None else requests
+        if len(ids) != len(scenes) or len(due) != len(scenes):
+            raise ValueError("drive_batch needs one session id and request per scene")
+        named = [sid for sid in ids if sid is not None]
+        if len(set(named)) != len(named):
+            raise ValueError("drive_batch got one session twice")
+        if model_batch is not None and not all(r.plan for r in due):
+            raise ValueError("prepared inputs require a planning request for every row")
+        sessions: list[DriverSession] = []
+        advanced: list[str] = []
+        try:
+            with driver_cleanup() as on_exit:
+                for sid, request in zip(ids, due, strict=True):
+                    if sid is None:
+                        if request.control:
+                            raise ValueError("control requires a named session")
+                        session = DriverSession(None)
+                        self.on_session_start(session)
+                        on_exit(self.on_session_end, session)
+                    else:
+                        session = self.get_session(sid)
+                    if request.control and session.controller is None:
+                        raise ValueError("control requested without a controller")
+                    sessions.append(session)
+                outputs, references = self._decide(scenes, sessions, due, model_batch, advanced)
+        except BaseException:
+            with driver_cleanup() as on_exit:
+                for sid in dict.fromkeys(advanced):
+                    on_exit(self.close_session, sid)
+                raise
+        for i, reference in references.items():
+            sessions[i].reference = reference
+        return outputs
+
+    def _decide(
+        self,
+        scenes: Sequence[T4Scene],
+        sessions: Sequence[DriverSession],
+        due: Sequence[DecisionRequest],
+        model_batch: ModelBatch | None,
+        advanced: list[str],
+    ) -> tuple[list[DriverOutput], dict[int, ControlReference]]:
+        """Run the decisions and hooks, staging new references until cleanup succeeds."""
+        rows = [i for i, request in enumerate(due) if request.plan]
+        plans: list[PlanningOutput | None] = [None] * len(scenes)
+        references: dict[int, ControlReference] = {}
+        if rows:
+            for i in rows:
+                self.validate_session_scene(scenes[i], sessions[i])
+            if self.planning_advances_session:
+                advanced.extend(sid for i in rows if (sid := sessions[i].session_id) is not None)
+            planned = self.plan_batch(
+                [scenes[i] for i in rows], [sessions[i] for i in rows], model_batch=model_batch
+            )
+            if len(planned) != len(rows):
+                raise ValueError("plan_batch must return one PlanningOutput per Scene")
+            finished = [
+                self.finish(raw, scenes[i], sessions[i])
+                for i, raw in zip(rows, planned, strict=True)
+            ]
+            if not all(isinstance(result, PlanningOutput) for result in finished):
+                raise TypeError("plan_batch must return one PlanningOutput per Scene")
+            self.validate_plans(finished)
+            for i, result in zip(rows, finished, strict=True):
+                scene, session = scenes[i], sessions[i]
+                if session.controller is not None:
+                    references[i] = ControlReference.from_scene(scene, result)
+                elif result.timestamp_ns > int(scene.timestamps_ns[scene.current_index]):
+                    raise ValueError("final plan timestamp cannot be after its Scene tick")
+                plans[i] = result
+        outputs = []
+        for i, (session, request) in enumerate(zip(sessions, due, strict=True)):
+            reference = references.get(i, session.reference)
+            command = None
+            if (
+                request.control
+                and session.session_id is not None
+                and session.controller is not None
+                and reference is not None
+            ):
+                # Native clocks can advance even if a later row or cleanup fails.
+                advanced.append(session.session_id)
+                command = control_at_tick(session.controller, observation(scenes[i]), reference)
+            outputs.append(DriverOutput(plans[i], command))
+        for i, (session, output) in enumerate(zip(sessions, outputs, strict=True)):
+            if output.planning is not None:
+                self.on_tick(session, output.planning, scenes[i])
+        return outputs, references
+
+
+class ModelDriver(SessionDriver):
+    """A :class:`Driver` made of a Planner and its data adapter, for independent Scenes and rollouts.
+
+    The adapter owns input selection, validation and output decoding. The planner runs the model.
+    """
+
+    def __init__(
+        self,
+        planner: Planner,
+        adapter: PlannerDataAdapter,
+        name: str = "driver",
+        *,
+        controller_factory: ControllerFactory | None = None,
+    ) -> None:
+        super().__init__(controller_factory=controller_factory)
+        self.planner = planner
+        self.adapter = adapter
+        self.name = name
+
+    @property
+    def runs_torch(self) -> bool:
+        """Whether the planner runs a torch model (`Planner.runs_torch`)."""
+        return self.planner.runs_torch
+
+    @property
+    def requirements(self) -> SceneRequirements:
+        return self.adapter.requirements
+
+    @property
+    def sensors(self) -> SensorRequest:
+        """The images and sweeps a closed-loop or replay job reads: the adapter's."""
+        return self.adapter.sensors
+
+    def plan_batch(
+        self,
+        scenes: Sequence[T4Scene],
+        sessions: Sequence[DriverSession],
         *,
         model_batch: ModelBatch | None = None,
-    ) -> List[PlanningOutput]:
-        """Plan from several scenes in one forward pass.
-
-        :param scenes: assembled windows.
-        :param session_ids: one open session (or ``None``) per scene.
-        :param model_batch: optional adapter inputs prepared for these same Scenes.
-        :return: one plan per Scene, in input order.
-        """
-        if not scenes:
-            return []
-        if session_ids is None:
-            session_ids = [None] * len(scenes)
-        if len(session_ids) != len(scenes):
-            raise ValueError("drive_batch needs one session id per scene")
-        named = [sid for sid in session_ids if sid is not None]
-        if len(set(named)) != len(named):
+    ) -> list[PlanningOutput]:
+        """Run the planner once on the rows due for planning."""
+        batch = self.adapter.build_input_batch(scenes) if model_batch is None else model_batch
+        # A plain driver validates once after finish. Custom predictors can
+        # also export their checked plans or feed them to a postprocessor.
+        if getattr(self.predict_batch, "__func__", None) is ModelDriver.predict_batch:
+            plans = self._decode_batch(batch)
+        else:
+            plans = self.predict_batch(batch)
+        if len(plans) != len(scenes):
             raise ValueError(
-                "drive_batch got one session twice; a session advances one tick per call"
+                f"{type(self.planner).__name__} returned {len(plans)} plans for {len(scenes)} scenes"
             )
-        sessions: List[DriverSession] = []
-        throwaway: List[DriverSession] = []
-        batch_error: BaseException | None = None
-        try:
-            for sid in session_ids:
-                if sid is None:
-                    # A stateless call still gets a session whose hooks ran,
-                    # so a driver that sets up state there need not special-case it.
-                    session = DriverSession(session_id=None)
-                    self.on_session_start(session)
-                    throwaway.append(session)
-                else:
-                    session = self.get_session(sid)
-                sessions.append(session)
+        for plan, scene in zip(plans, scenes, strict=True):
+            if not isinstance(plan, PlanningOutput):
+                raise TypeError("adapter must return PlanningOutput plans")
+            if int(plan.timestamp_ns) != plan_key(scene)[1]:
+                raise ValueError("a fresh plan must be anchored at its Scene's decision time")
+        return plans
 
-            for scene, session in zip(scenes, sessions, strict=True):
-                self.validate_session_scene(scene, session)
-            plans = self._plan_scenes(scenes, model_batch)
-            # Validate all plans before on_tick commits session state.
-            results = []
-            for plan, scene, session in zip(plans, scenes, sessions, strict=True):
-                result = self.finish(plan, scene, session)
-                if not isinstance(result, PlanningOutput):
-                    raise TypeError(
-                        f"{type(self).__name__}.finish must return a PlanningOutput, "
-                        f"got {type(result).__name__}"
-                    )
-                self.adapter.validate_output(result)
-                if result.timestamp_ns > int(scene.timestamps_ns[scene.current_index]):
-                    raise ValueError("final plan timestamp cannot be after its Scene tick")
-                results.append(result)
-            for result, scene, session in zip(results, scenes, sessions, strict=True):
-                self.on_tick(session, result, scene)
-                session.tick += 1
-            return results
-        except BaseException as error:
-            batch_error = error
-            raise
-        finally:
-            # Cleanup is part of batch success: attempt every temporary session.
-            cleanup_error = None
-            for session in throwaway:
-                try:
-                    self.on_session_end(session)
-                except Exception as error:
-                    if cleanup_error is None:
-                        cleanup_error = error
-            if cleanup_error is not None:
-                if batch_error is not None:
-                    raise batch_error from cleanup_error
-                raise cleanup_error
+    def validate_plans(self, results: Sequence[PlanningOutput]) -> None:
+        """Check final plans against the model adapter's output contract."""
+        self.adapter.validate_outputs(results)
+
+    def _decode_batch(self, batch: ModelBatch) -> list[PlanningOutput]:
+        """Run the model and decode its output for validation by the caller."""
+        return self.adapter.convert_output(self.planner.plan_batch(batch), batch)
+
+    def predict_batch(self, batch: ModelBatch) -> list[PlanningOutput]:
+        """Execute prepared inputs and return checked plans.
+
+        CPU workers must use adapter.build_input before collation. Prepared inputs
+        carry the adapter's conversion context; this method cannot validate Scene
+        coverage or compare batch size to an independent Scene count.
+        """
+        plans = self._decode_batch(batch)
+        self.adapter.validate_outputs(plans)
+        return plans

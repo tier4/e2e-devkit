@@ -478,3 +478,33 @@ def test_the_pooled_percentile_of_repeated_values_is_stable_under_shuffles() -> 
             shuffled = [digests[i] for i in rng.permutation(len(digests))]
             assert merged_percentile(shuffled, percentile) == first
         assert abs(first - np.percentile(pooled, percentile)) <= 1.0  # one value step
+
+
+def test_replay_departure_rate_uses_only_stopped_starts_that_moved_in_the_recording(native):
+    """Pool attempts across groups, excluding rolling starts, assisted replay and parked recordings."""
+    from e2e_devkit.evaluation.closed_loop.summary import groups_manifest, summarize
+
+    job = SimpleNamespace(entry=Route("0", "replayer", 3))
+    recording = native.results["route_speeds"].clone()
+    data = {
+        **native.results,
+        "route_speeds": recording,
+        "speed": torch.zeros_like(native.results["speed"]),
+        "final_speed": torch.zeros_like(native.results["final_speed"]),
+    }
+    assert "did_not_depart" not in closed_loop_rows([job], data, 0.1)[0][0]
+    recording[:, 0] = 0
+    assert "did_not_depart" not in closed_loop_rows(native.jobs, data, 0.1)[0][0]
+    stopped, sides = closed_loop_rows([job], data, 0.1)
+    assert stopped[0]["did_not_depart"]
+    data["speed"][:, 2] = 1.0
+    moved, _ = closed_loop_rows([job], data, 0.1)
+    assert not moved[0]["did_not_depart"]
+    recording.zero_()
+    assert "did_not_depart" not in closed_loop_rows([job], data, 0.1)[0][0]
+    stopped[0]["passed"] = moved[0]["passed"] = False
+    pooled = groups_manifest([summarize(stopped, sides), summarize(moved * 2, sides * 2)])
+    assert pooled["n_departure_opportunities"] == 3
+    assert pooled["n_did_not_depart"] == 1
+    assert pooled["did_not_depart_rate"] == pytest.approx(1 / 3)
+    assert groups_manifest([])["did_not_depart_rate"] is None

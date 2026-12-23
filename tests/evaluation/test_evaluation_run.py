@@ -669,12 +669,12 @@ def test_cuda_predictions_can_be_drawn_and_recorded(tmp_path, monkeypatch):
     if not torch.cuda.is_available():
         pytest.skip("CUDA is unavailable")
     data_list = write_windows(tmp_path, ("short", "long"))
-    predict = Driver.drive_batch
+    predict = Driver.plan_batch
     expected = []
 
-    def cuda_plans(driver, scenes):
+    def cuda_plans(driver, scenes, sessions, *, model_batch=None):
         """Return two different horizons and a mix of tensor types."""
-        plans = predict(driver, scenes)
+        plans = predict(driver, scenes, sessions, model_batch=model_batch)
         for i, plan in enumerate(plans):
             plan.poses = torch.as_tensor(plan.poses, device="cuda")[:, :: 2 - i]
             if i:
@@ -685,7 +685,7 @@ def test_cuda_predictions_can_be_drawn_and_recorded(tmp_path, monkeypatch):
             expected.append(plan.to_proto())
         return plans
 
-    monkeypatch.setattr(Driver, "drive_batch", cuda_plans)
+    monkeypatch.setattr(Driver, "plan_batch", cuda_plans)
     job.run(
         SceneOpenLoopConfig(
             input={"data_list": str(data_list)},
@@ -714,7 +714,7 @@ def test_one_nonfinite_prediction_keeps_the_rest_of_the_recording(tmp_path, mode
         plans = predict(driver, scenes)
         for scene, plan in zip(scenes, plans, strict=True):
             if scene.scene_metadata.scene_id == "invalid":
-                plan.poses[0, 0, 0] = float("nan")
+                plan.planning.poses[0, 0, 0] = float("nan")
         return plans
 
     monkeypatch.setattr(Driver, "drive_batch", with_invalid_row)
@@ -1439,3 +1439,33 @@ def test_recorded_case_policy_preserves_coverage_history_and_new_metrics(tmp_pat
     assert report["summary"]["comfort"]["aggregate"] == live["comfort"]
     assert report["summary"]["new"]["scored"] == 2
     assert report["summary"]["new"]["aggregate"] == live["ade"]
+
+
+def test_files_and_memory_share_a_single_case_index(tmp_path):
+    """External producers can register existing files without re-encoding a Scene."""
+    writer = EvaluationRunWriter(tmp_path / "run")
+    sample = window()
+    writer.append(sample)
+    row = {"id": "external", "status": "failed", "recording": {"scene": "missing.pb"}}
+    writer.append_recording(row)
+    with pytest.raises(ValueError, match="duplicate case id"):
+        writer.append_recording({"id": sample.case_id})
+    with pytest.raises(ValueError, match="duplicate case id"):
+        writer.append(replace(sample, case_id="external"))
+    first, second = EvaluationRunReader(writer.finish())
+    assert first.reference_scene is not None
+    assert second.status == "failed"
+    assert "scene" in second.errors
+
+
+def test_mixing_external_and_in_memory_cases_never_overwrites_files(tmp_path):
+    """An external producer may already own the next numeric case directory."""
+    root = tmp_path / "run"
+    writer = EvaluationRunWriter(root)
+    path = root / "cases/1/reference.pb"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"external")
+    writer.append_recording({"id": "1", "recording": {"scene": "cases/1/reference.pb"}})
+    with pytest.raises(FileExistsError):
+        writer.append(window())
+    assert path.read_bytes() == b"external"

@@ -31,12 +31,12 @@ class Source:
             30, ego=EgoSequence.from_planar(poses=np.column_stack((x, np.zeros((111, 2))))))
     def close(self): pass
 
-from e2e_devkit.drivers.contract import StatelessDriver
-class Planner(StatelessDriver):
+from e2e_devkit.drivers.contract import SessionDriver
+class Planner(SessionDriver):
     requirements = SceneRequirements(fields=frozenset({"ego"}), history_frames=30)
     \"\"\"Scene i plans i metres to the left of the recording.\"\"\"
-    def __init__(self, *, device): pass
-    def drive_batch(self, scenes):
+    def __init__(self, *, device): super().__init__()
+    def plan_batch(self, scenes, sessions, *, model_batch=None):
         out = []
         for scene in scenes:
             offset = float(scene.scene_metadata.scene_id.split("-")[1])

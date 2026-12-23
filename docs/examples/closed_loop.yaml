@@ -25,6 +25,7 @@ simulator:
   episode_s: 20
   # Ticks per recorded frame at most (the perception mode's default when omitted); 1 under replayer
   # ends a row with its recording.
+  rolling_start_mps: null  # Set a positive speed to hand over after recorded departure.
   max_steps_per_frame: 3
 # How the ego follows its plan: an executor name and its parameters (docs/driver.md lists them).
 executor: {name: placed, params: {}}

@@ -17,6 +17,17 @@ its own: it reads and builds `PlanningOutput`s. Stored plan files (a directory o
   nanoseconds), a grid beyond its horizon refused unless extrapolation is asked for;
   `resample_poses()` is the same for pose tensors, `plan_horizon_ns()` gives a plan's
   horizon (intervals in seconds become nanoseconds through `common.timestamps.interval_to_ns()`).
+  Optional velocity, acceleration and front wheel angle are linearly interpolated per
+  candidate, holding the first sample before it starts and the last when extrapolating.
+- `published_predictions()` selects candidate zero, resamples to the last whole
+  replay tick, and calls `published_plans()`. Each column uses at least float32,
+  preserving float64 inputs. Rows with different input precisions are resampled
+  separately before the combined result is promoted to a common dtype. The executor receives local poses
+  and three motion targets. An explicit velocity keeps its sign. Missing velocity
+  uses segment distance divided by the tick duration, starting at the origin.
+  Missing acceleration uses forward differences of the resulting velocities and
+  zero at the end. Missing front wheel angle defaults to zero. A planned angle
+  is independent of measured tire feedback and the controller's steering command.
 - `future_plan()`: the recorded ego future of a Scene as a one-candidate plan,
   `future_poses()` the same poses for several Scenes.
 - `history_poses()`: checked ego poses through the current row.
@@ -52,6 +63,6 @@ conversions and grid arithmetic they use are `common.timestamps`.
   ego is stopped. Every "is the ego stopped or moving" decision takes a parameter named
   `standstill_mps` with that default. A quantity that is not that keeps its own value and says why:
   the placed executor's slow regime (`sim/batched/executors.py`), a controller threshold that mirrors
-  an Autoware node parameter (`sim/batched/longitudinal.py`), a tracked box's speed
+  an Autoware node parameter (`drivers/controllers/longitudinal.py`), a tracked box's speed
   (`evaluation/defaults.py`, `database/catalog/centers.py`), a published metric's constant (the PDM collision and
   time-to-collision kernels), the steering singularity guard (`sim/kinematics.py`).
