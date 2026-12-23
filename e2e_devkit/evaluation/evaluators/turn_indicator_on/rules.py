@@ -23,7 +23,7 @@ No timing: a run whose first row is less than ``full_s`` before the reference ro
 on makes it 0 already: a move not done by the last row (``not_done``); an indicator still on at
 the last row, less than ``off_zero_s`` after the done row (``short_run_out``). Neither is given
 when an unknown row could change it (``unknown_indicator``): for keeping, any unknown row up to
-the done row, or a later one that could be the switch-off.
+the done row, or a later one when on and off give different scores.
 """
 
 from __future__ import annotations
@@ -132,10 +132,10 @@ def signal_keeping(
     off_zero_s: float,
     return_row: int | None = None,
 ) -> SignalKeeping:
-    """Score how a run's indicator `(T,)` was kept for a move to `side` (``TurnIndicator`` LEFT, RIGHT).
+    """Score how a run's indicator `(T,)` was kept for a move to `side` (LEFT or RIGHT).
 
-    done_row: the move's done row, ``done_row < T``, None when it is not done. interval_s: the time between rows.
-    off_full_s, off_zero_s: the switch-off delays that score 1 and 0, ``off_full_s <
+    done_row: the move's done row, ``done_row < T``, None when it is not done. interval_s: the time
+    between rows. off_full_s, off_zero_s: the switch-off delays that score 1 and 0, ``off_full_s <
     off_zero_s``. return_row: from this row the other side is the signal back; None for a move
     without one.
     """

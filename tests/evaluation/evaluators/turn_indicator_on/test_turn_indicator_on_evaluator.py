@@ -286,6 +286,37 @@ def test_only_an_avoidance_out_of_its_lane_may_signal_the_other_side():
     assert _judge(inside, "avoidance").metrics["keeping_score"] == 0.0
 
 
+def test_an_avoidance_that_stops_part_of_the_way_out_is_done_there():
+    t = np.arange(91) * DT
+    part = _run(
+        _poses(5.0 * t, -1.75 + 0.7 * _smooth((t - 3.0) / 1.5)),
+        _indicator(91, slice(0, 91), LEFT),
+        map_data=ROUTE_ROAD,
+        routes=route(11, 12),
+    )
+    result = _judge(part, "avoidance", recorded=_avoidance_run().ego.poses)
+    assert _diag(result)["done"] is True and _diag(result)["done_s"] < 4.6
+    assert result.metrics["keeping_score"] == 0.0  # left on since then
+
+
+def test_an_avoidance_may_signal_back_from_its_reference_row_and_not_before():
+    run = _avoidance_run()
+    ref_row = _diag(_judge(run, "avoidance"))["ref_row"]
+
+    def keeping(first):
+        indicator = np.array(run.ego.turn_indicators)
+        indicator[first:] = RIGHT
+        judged = replace(run, ego=replace(run.ego, turn_indicators=indicator))
+        return _judge(judged, "avoidance").metrics["keeping_score"]
+
+    assert keeping(ref_row) > 0.0 and keeping(ref_row - 1) == 0.0
+
+
+def test_the_full_switch_off_delay_is_not_negative():
+    with pytest.raises(ValueError, match="off_full_s"):
+        TurnIndicatorOnEvaluator(device="cpu", off_full_s=-0.1)
+
+
 def test_aggregate_without_a_score_has_no_mean():
     none = _judge(_keeps_its_lane(), "lane_change", side="left")
     result = TurnIndicatorOnEvaluator(device="cpu").aggregate([none])

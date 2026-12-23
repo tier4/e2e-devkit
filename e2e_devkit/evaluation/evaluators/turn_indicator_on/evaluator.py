@@ -25,12 +25,14 @@ Metrics: ``timing_score`` and ``keeping_score``, 0 to 1 and independent of each 
 None). Without a move to judge (the case gives a lane change no side, the route gives no lane, the
 move is not on the run, the recorded drive has no avoidance) all are None. A run that starts less
 than the full lead before the move has no timing; one whose rows end before the move is
-done, or too soon after it with the indicator still on, has no keeping unless that is 0 already;
+done, or too soon after it with the indicator still on, has no keeping unless a wrong side or an
+indicator left on makes it 0. An avoidance always counts as done, at its furthest shift on the
+rows judged: one cut off while still moving out, or that stops part of the way, is kept to there;
 and neither is given where unknown rows could change it.
 ``diagnostics["turn_indicator_on"]`` schema 1 holds the configuration, the move and its side,
 ``interval_s``, the rows (``window_rows`` as requested, ``executed_rows``, ``rows`` judged), the
 lanes, ``undecided`` with ``undecided_reason`` (None unless there is no move), the move's rows
-and times (``ref_row``, ``done_row``, ``done``: whether the move was done on the run;
+and times (``ref_row``, ``done_row``, ``done``: whether it was done on the rows judged;
 ``ref_s``, ``done_s``), ``timing`` and ``keeping``: the ``rules.SignalTiming`` and
 ``rules.SignalKeeping`` fields, each with its own ``undecided_reason`` (None as a whole without
 a move).
@@ -446,7 +448,7 @@ class TurnIndicatorOnEvaluator(EpisodeEvaluator):
             parts = [diagnostics]
             if diagnostics["undecided"] is None:
                 parts = [diagnostics["timing"], diagnostics["keeping"]]
-            undecided.update({part["undecided"] for part in parts} - {None})
+            undecided.update(sorted({part["undecided"] for part in parts} - {None}))
             kinds.setdefault(diagnostics["kind"], []).append(result)
         return {
             **_means(results),

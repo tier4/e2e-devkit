@@ -215,6 +215,21 @@ def test_an_indicator_without_a_known_row_has_no_keeping_however_long_the_run():
         assert (result.keeping, result.undecided) == (None, "unknown_indicator")
 
 
+def test_an_unknown_done_row_alone_leaves_keeping_undecided():
+    indicator = _indicator(range(61, 80))
+    indicator[60] = UNKNOWN
+    result = _keeping(indicator)
+    assert (result.keeping, result.undecided) == (None, "unknown_indicator")
+
+
+def test_keeping_refuses_a_done_row_outside_the_run_and_a_side_that_is_none():
+    for done_row in (-1, 80):
+        with pytest.raises(ValueError, match="done_row"):
+            _keeping(_indicator([]), done_row=done_row)
+    with pytest.raises(ValueError, match="side"):
+        _keeping(_indicator([]), side=HAZARD)
+
+
 def test_a_move_not_done_has_no_keeping_unless_the_wrong_side_makes_it_zero():
     indicator = _indicator(range(10, 50))
     for unknown in ([], [30]):
