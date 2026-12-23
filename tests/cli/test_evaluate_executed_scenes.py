@@ -20,17 +20,20 @@ from tests.evaluation.closed_loop.test_yielding import eager_run
 from tests.evaluation.closed_loop.test_yielding import recording as yield_recording
 from tests.fixtures.lead_departure import LEAD_NS, setting_off
 from tests.fixtures.margin import (
+    DT,
     RIGHT,
     ROUTE_ROAD,
     SHOULDER,
     TICKS,
     ego_poses,
+    lane_change,
     pull_out_poses,
     road_user,
     route,
     routed,
     routed_recording,
     scene,
+    swerve,
 )
 
 EVALUATORS = {
@@ -181,6 +184,95 @@ def test_an_easy_lane_change_is_judged_on_its_margin_and_its_lane_goal(tmp_path)
         "b": False,
     }
     assert case["scenario"]["lane_goal"] is True
+
+
+def _pull_out(t):
+    """Standing at the kerb for 3 s, then out to the right."""
+    x = np.where(t < 3.0, 0.0, 0.75 * (t - 3.0) ** 2)
+    u = np.clip((t - 4.0) / 3.0, 0.0, 1.0)
+    y = 2.6 - 0.85 * (3 * u**2 - 2 * u**3)
+    yaw = np.arctan2(np.gradient(y), np.maximum(np.gradient(x), 1e-6))
+    return np.column_stack([x, y, yaw])
+
+
+#: A move the turn indicator is scored on: its tags, its poses, its route and its side.
+SIGNALLED = {
+    "lane_change": (
+        ("ego_maneuver:lane_change_left",),
+        ego_poses(lateral=lambda t: lane_change(t, 5.0, 7.0)),
+        route(11, 22),
+        "left",
+    ),
+    "object_avoidance": ((), ego_poses(lateral=swerve), route(11, 12), "left"),
+    "pull_out": ((), _pull_out(np.arange(TICKS) * DT), route(21, 22), "right"),
+}
+
+
+def _with_and_without_the_signal(tmp_path, raw, tags, runs):
+    """The one judged case of the command without and with turn_indicator_on, and each run's score."""
+    judged = []
+    for name, extra in (("without", {}), ("with", {"signal": {"type": "turn_indicator_on"}})):
+        (tmp_path / name).mkdir()
+        assert main(stored(tmp_path / name, raw, tags, runs, {**EVALUATORS, **extra})) == 0
+        judged += results(tmp_path / name)["judged"]
+    without, scored = judged
+    return without, scored, {m: v.pop("turn_indicator_on") for m, v in scored["models"].items()}
+
+
+@pytest.mark.parametrize("label", SIGNALLED)
+def test_a_moves_turn_indicator_is_timed_and_never_changes_its_verdict(tmp_path, label):
+    extra, poses, preferred, side = SIGNALLED[label]
+
+    def run(turns, poses=poses):
+        executed = scene(poses, map_data=ROUTE_ROAD, routes=preferred)
+        return replace(executed, ego=replace(executed.ego, turn_indicators=turns))
+
+    def signalled(first_row):
+        rows = np.arange(TICKS)
+        return np.where(rows >= first_row, 2 if side == "left" else 3, 1)
+
+    raw = run(signalled(0))
+    stays = poses.copy()
+    stays[:] = poses[0]
+    runs = {
+        "driver": raw,
+        "never": run(signalled(TICKS)),
+        "no_signal_data": run(None),
+        "stands": run(signalled(0), stays),
+    }
+    tags = case_tags(raw, label, "normal", extra=extra)
+    without, judged, scores = _with_and_without_the_signal(tmp_path, raw, tags, runs)
+    assert judged == without
+    timing = {name: score["metrics"]["timing_score"] for name, score in scores.items()}
+    assert timing == {"driver": 1.0, "never": 0.0, "no_signal_data": None, "stands": None}
+    assert scores["driver"]["diagnostics"]["turn_indicator_on"]["side"] == side
+
+
+@pytest.mark.parametrize("sides", [(), ("left", "right")])
+def test_a_lane_change_without_one_side_keeps_its_verdict_and_says_why_it_has_no_timing(
+    tmp_path, sides
+):
+    _, poses, preferred, _ = SIGNALLED["lane_change"]
+    raw = scene(poses, map_data=ROUTE_ROAD, routes=preferred)
+    extra = tuple(f"ego_maneuver:lane_change_{side}" for side in sides)
+    tags = case_tags(raw, "lane_change", "normal", extra=extra)
+    without, judged, scores = _with_and_without_the_signal(tmp_path, raw, tags, {"driver": raw})
+    assert judged == without
+    assert scores["driver"]["diagnostics"]["turn_indicator_on"]["undecided"] == "no_side"
+
+
+def test_the_turn_indicator_is_scored_on_the_rows_of_the_episode(tmp_path):
+    # Before its episode the recorded drive swings 2.5 m to the right, more than its avoidance goes
+    # to the left.
+    poses = ego_poses(lateral=swerve)
+    poses[:5, 1] -= 2.5
+    raw = scene(poses, map_data=ROUTE_ROAD, routes=route(11, 12))
+    raw = replace(raw, ego=replace(raw.ego, turn_indicators=np.full(TICKS, 2)))
+    tags = case_tags(raw, "object_avoidance", "normal", start_row=5, window_rows=60)
+    _, _, scores = _with_and_without_the_signal(tmp_path, raw, tags, {"driver": raw})
+    d = scores["driver"]["diagnostics"]["turn_indicator_on"]
+    assert (d["window_rows"], d["rows"], d["side"]) == (60, 60, "left")
+    assert 3.0 < d["ref_s"] < 3.4  # 0.5 s sooner than from the Scene's first row
 
 
 def test_the_yield_judge_picks_once_and_scores_each_models_run(tmp_path):

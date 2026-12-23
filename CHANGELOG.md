@@ -2,6 +2,11 @@
 
 What users of the devkit will notice in each release, newest first.
 
+## Unreleased
+
+- `t4e2e evaluate-executed-scenes` can score how early a lane change, an avoidance or a pull-out is
+  signalled, with the optional `turn_indicator_on` evaluator. It never changes a verdict.
+
 ## 0.4.0 - 2026-12-23
 
 The first public release.

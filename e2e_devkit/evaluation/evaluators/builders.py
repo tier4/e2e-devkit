@@ -27,6 +27,7 @@ BUILTINS = {
     "lead_departure": ("lead_departure.evaluator", "LeadDepartureEvaluator"),
     "lane_goal": ("lane_goal.evaluator", "LaneGoalEvaluator"),
     "turn_indicator": ("turn_indicator.evaluator", "TurnIndicatorEvaluator"),
+    "turn_indicator_on": ("turn_indicator_on.evaluator", "TurnIndicatorOnEvaluator"),
 }
 
 

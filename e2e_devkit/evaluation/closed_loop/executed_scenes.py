@@ -4,7 +4,9 @@ Each recorded Scene's case tags (:mod:`evaluation.closed_loop.cases`) choose its
 their scenarios: lane changes, avoidances and pull-outs go to the margin evaluator and the
 lane goal, pedestrian and vehicle yields to the yield
 evaluator, departures behind a lead vehicle to the lead-departure evaluator; a case whose
-judge is not given is listed as unjudged. The recorded Scene may start
+judge is not given is listed as unjudged. With a ``turn_indicator_on`` evaluator, lane
+changes, avoidances and pull-outs are also scored on their turn indicator, which never
+changes ``passed``. The recorded Scene may start
 before its episode (the model's history context): the case's ``start_row`` is the row the
 episode starts at, and the rows before it are cut from the recording and every run. Each
 recording is prepared once (its checks, joins and reference), and every model's run of it is
@@ -122,11 +124,15 @@ def _judge(
     joined: dict[str, tuple[T4Scene, JoinedRun]],
     evaluation: EvaluationRunner,
 ) -> dict[str, Any]:
-    """Judge each joined run of one case with its evaluator, and its lane goal when it has one."""
+    """Judge each joined run of one case with its evaluator, its lane goal when it has one, and its turn indicator when that is scored."""
     from e2e_devkit.evaluation.closed_loop.margin import scene_verdict
 
     kind = case.judge
     names = [evaluation.judge_names[judge] for judge in case.judges]
+    signal = None
+    if "turn_indicator_on" in case.scored_by and "turn_indicator_on" in evaluation.judge_names:
+        signal = evaluation.judge_names["turn_indicator_on"]
+        names.append(signal)
     scores = evaluation.score_batch(
         ((name, names, run.inputs) for name, (_, run) in joined.items()), fail_fast=True
     )
@@ -150,6 +156,7 @@ def _judge(
             ),
             "result": asdict(result),
             **({} if goal_result is None else {"lane_goal": asdict(goal_result)}),
+            **({} if signal is None else {"turn_indicator_on": asdict(score.evaluators[signal])}),
         }
         dropped[name] = [
             {
