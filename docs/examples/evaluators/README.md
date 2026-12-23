@@ -20,9 +20,9 @@ need: an option left out takes the value shown here.
 - Map-reading behavior evaluators take `map_range_m` (metres, positive): they read the complete
   map primitives that meet the ego-aligned square `[-range, range]`. Predictions outside it do
   not fail coverage on that account, and the value is recorded in the diagnostics.
-- `yield_crossing`, `margin`, `lane_goal` and `lead_departure` score an executed episode, so
-  use `t4e2e evaluate-executed-scenes` for comparisons or `t4e2e evaluate` with
-  a tagged reference. Pair `lane_goal` with `margin`.
+- `yield_crossing`, `margin`, `lane_goal`, `turn_indicator_on` and `lead_departure` score an
+  executed episode, so use `t4e2e evaluate-executed-scenes` for comparisons or `t4e2e evaluate` with
+  a tagged reference. Pair `lane_goal` and `turn_indicator_on` with `margin`.
 - Use [saved-run evaluation](../../evaluation-runs.md) for `road_user_contact`.
   The live open-loop job rejects metrics that require an executed drive.
 

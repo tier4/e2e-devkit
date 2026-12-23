@@ -114,7 +114,7 @@ def test_the_wrong_side_scores_zero():
 def test_a_run_that_keeps_its_lane_has_no_move_to_time():
     result = _judge(_keeps_its_lane(), "lane_change", side="left")
     d = _diag(result)
-    assert d["undecided"] == "no_move" and "not on the run" in d["undecided_reason"]
+    assert d["undecided"] == "no_move" and "not found on the run" in d["undecided_reason"]
     assert result.metrics == {"timing_score": None, "lead_s": None} and d["timing"] is None
 
 
@@ -150,6 +150,27 @@ def test_an_avoidance_takes_its_side_from_the_recorded_drive():
     t = np.arange(91) * DT
     recorded = _poses(5.0 * t, -3.5 - swerve(t, out_s=3.0, back_s=6.5, depth=1.5))
     assert _diag(_judge(run, "avoidance", recorded=recorded))["side"] == "right"
+
+
+def test_a_lane_change_after_the_avoidance_is_not_part_of_it():
+    # Out to the left at 1-4.5 s, then the route's own lane change after the seam at x = 30 m.
+    t = np.arange(121) * DT
+    out = 1.5 * (_smooth((t - 1.0) / 1.5) - _smooth((t - 3.0) / 1.5))
+
+    def judged(preferred, y):
+        run = _run(
+            _poses(5.0 * t, y),
+            _indicator(121, slice(0, 25), LEFT),
+            map_data=ROUTE_ROAD,
+            routes=route(*preferred),
+        )
+        return _diag(_judge(run, "avoidance", lead_s=1.0))
+
+    alone = judged((21, 22), 1.75 + out)
+    followed = judged((21, 12), 1.75 + out - 3.5 * _smooth((t - 6.5) / 2.0))
+    assert alone["side"] == "left" and alone["timing"]["timing"] == 1.0
+    for key in ("side", "ref_row", "done_row", "timing"):
+        assert followed[key] == alone[key]
 
 
 def test_an_avoidance_whose_recorded_drive_never_moves_out_has_no_side():

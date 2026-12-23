@@ -191,4 +191,5 @@ scene_passed = {name: scene_verdict(margins[name], goals[name], easy=True) for n
 
 `t4e2e evaluate-executed-scenes` gives each model of a case `passed` (the scene verdict:
 margin's alone without a lane goal) with the margin `result` and, for a case with a lane
-goal, the `lane_goal` result.
+goal, the `lane_goal` result, and the
+[`turn_indicator_on`](examples/evaluators/turn_indicator_on.yaml) result when the file has it.

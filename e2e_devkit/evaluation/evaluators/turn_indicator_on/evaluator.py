@@ -14,7 +14,8 @@ first. ``moments`` finds the move on the run itself, ``rules`` times the indicat
 from the route on the first row, as the lane goal reads them
 (``lane_goal.evaluator.goal_lanes``): the start lane, and a lane change's target lane. A lane
 change that starts off the preferred lane has no move here, even where the lane goal judges it
-by the target's segment. Each lane is
+by the target's segment. An avoidance is read up to the end of its start lane (the route's shift
+or end); a lane change begun before that end still counts as part of it. Each lane is
 grown along the run, the box centre's path (``PathLaneLayout.lane_along``, as margin grows a
 start lane: ``START_LANE_REACH_M``), so the start lane goes on past the route's shift and the
 target lane begins beside the start lane, and widened by ``lane_tolerance_m``.
@@ -74,6 +75,7 @@ from e2e_devkit.evaluation.evaluators.lane_goal.route_lanes import (
     STARTS_OFF_PREFERRED,
     RouteLanes,
 )
+from e2e_devkit.evaluation.route_progress import path_progress
 from e2e_devkit.geometry.arrays import float64
 from e2e_devkit.geometry.segments import nearest_segment_offsets
 
@@ -105,10 +107,10 @@ _TEXTS = {
     NOT_A_LANE_CHANGE: "the route's preferred lane jumps to a lanelet that is not beside it",
     "no_side": "the case gives the {kind} no single side",
     "run_ended": "the run and the window share fewer than two rows",
-    "no_move": "the {kind} is not on the run",
+    "no_move": "the {kind} is not found on the run",
     "starts_out_of_lane": "the box is never wholly in its start lane before the {kind}",
     "starts_moving": "the run moves on its first row: no stop to pull out from",
-    "no_recorded_move": "the recorded drive moves out by less than {shift:.1f} m: no side",
+    "no_recorded_move": "the recorded drive moves out by less than {shift:.1f} m in its start lane: no side",
     SHORT_LEAD_IN: "the run starts {room:.1f} s before the move; a full lead is {full:.1f} s",
     UNKNOWN_INDICATOR: "the turn indicator is unknown on a row where it could have been on earlier",
 }
@@ -215,6 +217,16 @@ def scene_indicators(scene: Any) -> npt.NDArray[np.int64]:
     return np.where(missing, int(TurnIndicator.UNKNOWN), values).astype(np.int64)
 
 
+def _across(centres: torch.Tensor, path: torch.Tensor) -> npt.NDArray[np.float64]:
+    """How far left of the lane's centreline `(P, 2)` the box centres `(T, 2)` are (m), up to the first row at its end."""
+    length = (path[1:] - path[:-1]).norm(dim=1).sum()
+    ended = path_progress(centres, path) >= length - 1e-6
+    offsets = nearest_segment_offsets(centres, path[:-1], path[1:])[0]
+    host = torch.stack((offsets, ended.to(offsets))).cpu().numpy()
+    ends = np.flatnonzero(host[1])
+    return host[0, : max(int(ends[0]), 1)] if len(ends) else host[0]
+
+
 class TurnIndicatorOnEvaluator(EpisodeEvaluator):
     """Offline turn indicator timing of one executed episode; see the module notes."""
 
@@ -310,17 +322,16 @@ class TurnIndicatorOnEvaluator(EpisodeEvaluator):
             return _Move(lane_change_rows(shares[0], shares[1]), side, lanes)
         path = lane_path(scene, lanes.start, ego.poses.device)
         recorded = float64(reference.recorded_poses[:window, :2]).to(path.device)
-        across = nearest_segment_offsets(torch.cat((centres, recorded)), path[:-1], path[1:])[0]
-        run, drove = across.split((rows, len(recorded)))
-        out = (drove - drove[0]).cpu().numpy()
+        # Each drive counts up to the end of the start lane: what comes after is another move.
+        run, drove = _across(centres, path), _across(recorded, path)
+        out = drove - drove[0]
         furthest = float(out[np.argmax(np.abs(out))])
         if abs(furthest) < config.min_shift_m:
             return _Move(Moments(undecided="no_recorded_move"), None, lanes)
         side = LEFT if furthest > 0 else RIGHT
-        host = torch.stack((share(lanes.start), run)).cpu().numpy()
         moments = avoidance_rows(
-            host[0],
-            host[1],
+            share(lanes.start)[: len(run)].cpu().numpy(),
+            run,
             side,
             min_shift_m=config.min_shift_m,
             move_start_m=config.move_start_m,
