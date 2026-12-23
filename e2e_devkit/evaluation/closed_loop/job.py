@@ -55,7 +55,7 @@ from e2e_devkit.evaluation.closed_loop.summary import (
 from e2e_devkit.evaluation.closed_loop.traces import write_traces
 from e2e_devkit.evaluation.runtime.construction import build_driver
 from e2e_devkit.evaluation.runtime.inference_identity import inference_identity
-from e2e_devkit.sim.batched.executors import ExecutorSpec, executor_build
+from e2e_devkit.sim.batched.executors import ExecutorSpec
 from e2e_devkit.sim.batched.simulator import (
     PERCEPTION,
     PERCEPTION_MODES,
@@ -84,7 +84,14 @@ CONFIG_KEYS = frozenset(
 
 
 SIMULATOR_KEYS = frozenset(
-    {"perception_mode", "replan_steps", "goal_reach_m", "episode_s", "max_steps_per_frame"}
+    {
+        "perception_mode",
+        "replan_steps",
+        "goal_reach_m",
+        "episode_s",
+        "max_steps_per_frame",
+        "rolling_start_mps",
+    }
 )
 
 
@@ -526,6 +533,10 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
     if not config.get("driver"):
         raise ValueError("a data_list input takes a driver")
     driver_spec = require_mapping(config["driver"], "driver")
+    if "controller" in driver_spec:
+        raise ValueError(
+            "batched replay uses executor for trajectory tracking, omit driver.controller"
+        )
     data_list = _input_data_list(spec, simulator)
     named = _named_modes(data_list, simulator)
     modes = named or {mode}
@@ -564,6 +575,7 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
             batch_size=require_int(
                 spec.get("batch_size", SceneInput.batch_size), "batch_size", minimum=1
             ),
+            rolling_start_mps=simulator.get("rolling_start_mps"),
             scope=scope,
             mining=MiningRules.read(config["mining"]) if "mining" in config else None,
         ),
@@ -576,7 +588,7 @@ def _executor_scope(executor: ExecutorSpec) -> dict[str, Any]:
 
     A missing binding stops the command here.
     """
-    build = executor_build(executor.name)
+    build = executor.build()
     return {
         "name": executor.name,
         "params": dict(executor.params),

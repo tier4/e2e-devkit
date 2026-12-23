@@ -9,7 +9,7 @@ from t4scene.data.ego import EgoSequence, TurnIndicator, planar_pose_3d
 from t4scene.requirements import SceneRequirements
 
 from e2e_devkit.data.window_id import plan_key
-from e2e_devkit.drivers.contract import ModelDriver, PlannerDataAdapter, SessionDriver
+from e2e_devkit.drivers.contract import ModelDriver, PlannerDataAdapter
 from e2e_devkit.drivers.contract import Planner as BasePlanner
 from e2e_devkit.evaluation.base.evaluator import EvaluatorInput
 from e2e_devkit.evaluation.evaluators.trajectory.error import (
@@ -98,11 +98,11 @@ def errors(trajectory, scene, **config):
 
 
 def planned(driver, scene):
-    return driver.drive(scene)
+    return driver.drive(scene).planning
 
 
 def test_a_future_plan_selected_by_finish_is_rejected(scene):
-    class FuturePlan(SessionDriver):
+    class FuturePlan(ModelDriver):
         def finish(self, plan, scene, session):
             return replace(
                 plan, timestamp_ns=int(scene.timestamps_ns[scene.current_index]) + 500_000_000
@@ -118,7 +118,7 @@ def test_physical_metrics_with_asynchronous_rotated_ego(scene, offset, threshold
     poses = scene.ego.poses.copy()
     payload = scene.model_data["features"]
 
-    plan = planner.drive(scene)
+    plan = planner.drive(scene).planning
 
     assert errors(plan, scene, miss_threshold_m=threshold) == pytest.approx(
         {

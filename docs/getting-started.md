@@ -226,7 +226,7 @@ from e2e_devkit.drivers.contract import ModelDriver
 from e2e_devkit.evaluation.evaluators.trajectory.error import compute_open_loop_metrics
 
 driver = ModelDriver(planner, adapter)
-plan = driver.drive(scene)
+plan = driver.drive(scene).planning
 metrics = compute_open_loop_metrics(plan, scene).values
 ```
 

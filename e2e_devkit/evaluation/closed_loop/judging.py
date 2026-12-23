@@ -22,26 +22,34 @@ that pose.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
 
 import numpy as np
 import torch
 from t4scene import T4Scene
 
-from e2e_devkit.evaluation.contacts.collisions import ttc_projection_steps, ttc_torch
-from e2e_devkit.evaluation.contacts.contact import episode_contacts
+from e2e_devkit.evaluation.contacts.collisions import (
+    TTC_STANDSTILL_MPS,
+    ContactKind,
+    ttc_projection_steps,
+    ttc_torch,
+)
+from e2e_devkit.evaluation.contacts.contact import EpisodeContacts, episode_contacts
 from e2e_devkit.evaluation.contacts.lane_layout import LaneLayout
 from e2e_devkit.evaluation.contacts.road_users import EgoTensors, RoadUsers
 from e2e_devkit.evaluation.object_kinds import track_kinds
 from e2e_devkit.geometry.angles import cos_sin_to_yaw
 from e2e_devkit.geometry.arrays import float64
-from e2e_devkit.geometry.boxes import MIN_BOX_SIDE_M, box_corners, ego_box
+from e2e_devkit.geometry.boxes import MIN_BOX_SIDE_M, box_corners, boxes_near, ego_box
 from e2e_devkit.geometry.polylines import interpolate_at_frames
 from e2e_devkit.geometry.transforms import matrix_points, pose_to_local, to_world
 from e2e_devkit.maps.batch_borders import SAME_LEVEL_GRADE, SAME_LEVEL_M
 from e2e_devkit.sim.proposals.enums import StateIndex
 from e2e_devkit.vendor.nuplan.actor_state.tracked_objects_types import TrackedObjectType
+
+TRACK_CELLS_PER_BATCH = 250_000
+"""Bound dense track histories before projection expands each cell into several box tests."""
 
 TTC_AREA_REACH_M = 30.0
 """Only ticks with a served box this near the ego need the map's area flags for the TTC."""
@@ -84,68 +92,119 @@ def _ego(pose: torch.Tensor, speed: torch.Tensor, vehicle: torch.Tensor) -> EgoT
     )
 
 
-def _tracks(
-    pose: torch.Tensor,
-    size: torch.Tensor,
-    velocity: torch.Tensor | None,
-    ident: torch.Tensor,
-    category: torch.Tensor | None,
-    present: torch.Tensor,
-    pad: int,
-) -> tuple[RoadUsers, torch.Tensor, torch.Tensor, torch.Tensor] | None:
-    """The served boxes of a row `(n, N, ...)` as one column per track, or None without any box.
-
-    Returns the road users, their speeds `(n, A)`, which columns are road users `(A,)`, and the
-    validity padded by ``pad`` empty ticks. Without track numbers every slot is a track. A track's
-    type is its kind as the evaluators read it (``object_kinds.track_kinds``): a generic object when
-    the boxes carry no category.
-    """
-    ticks, slots = present.shape
-    if not bool(present.any()):
-        return None
-    if not bool((ident != 0).any()):
-        ident = torch.arange(1, slots + 1).expand(ticks, slots)
-    ident = ident.masked_fill(~present, 0)
-    unique, column = torch.unique(ident[present], return_inverse=True)
+def _track_batches(
+    ego: EgoTensors,
+    agents: dict[str, torch.Tensor],
+    dt: float,
+    layout: LaneLayout | None,
+) -> Iterator[tuple[RoadUsers, torch.Tensor | None, torch.Tensor, torch.Tensor]]:
+    """Yield complete candidate tracks in ID order, their speeds, road-user mask and shared TTC area flags."""
+    present = agents["present"]
     tick, slot = torch.nonzero(present, as_tuple=True)
-    count = len(unique)
+    labels = agents["id"]
+    ident = labels[tick, slot] if (labels != 0).any() else slot + 1
+    pose = agents["pose"][tick, slot]
+    sides = agents["size"][tick, slot].clamp_min(MIN_BOX_SIDE_M)
+    corners = box_corners(pose, pose.new_zeros(len(tick)), sides[:, 1], sides[:, 0])
+    # A projected ego can travel at most speed * horizon. Keep touching pairs too,
+    # including the equality case of the strict circle test.
+    possible = torch.zeros_like(tick, dtype=torch.bool)
+    near = torch.zeros_like(ego.speeds, dtype=torch.bool)
+    for step in ttc_projection_steps(dt):
+        if step >= len(near):
+            break
+        earlier = (tick - step).clamp_min(0)
+        reach = ego.speeds[earlier].abs() * (step * dt) + MIN_BOX_SIDE_M
+        possible |= (tick >= step) & boxes_near(ego.corners[earlier], corners, reach)
+        distance = torch.linalg.vector_norm(pose[:, :2] - ego.poses[earlier, :2], dim=-1)
+        near[earlier[(tick >= step) & (distance < TTC_AREA_REACH_M)]] = True
+    if not possible.any():
+        return
+    if layout is not None and bool(near.any()):
+        rows = torch.nonzero(near).flatten()
+        flags = layout.flags(ego.corners[rows].numpy())
+        near[rows] = torch.from_numpy(flags[0] | flags[1])
+    # Keep the full history of every candidate, even when it changes slots.
+    ids, inverse = torch.unique(ident, return_inverse=True)
+    keep = torch.zeros(len(ids), dtype=torch.bool)
+    keep[inverse[possible]] = True
+    ids = ids[keep]
+    column = (keep.cumsum(0) - 1).masked_fill(~keep, -1)[inverse]
+    width = max(1, TRACK_CELLS_PER_BATCH // len(present))
+    for start in range(0, len(ids), width):
+        part = (column >= start) & (column < start + width)
+        road, speeds, users = _tracks(
+            agents,
+            tick[part],
+            slot[part],
+            corners[part],
+            ids[start : start + width],
+            column[part] - start,
+        )
+        yield road, speeds, users, near
+
+
+def _tracks(
+    agents: dict[str, torch.Tensor],
+    tick: torch.Tensor,
+    slot: torch.Tensor,
+    corners: torch.Tensor,
+    unique: torch.Tensor,
+    column: torch.Tensor,
+) -> tuple[RoadUsers, torch.Tensor | None, torch.Tensor]:
+    """Align one batch of complete histories, retaining every observation for speeds and category votes."""
+    ticks, count = len(agents["present"]), len(unique)
+    pose = agents["pose"][tick, slot]
     xy = pose.new_zeros(ticks, count, 2)
-    heading = pose.new_zeros(ticks, count, 2)
-    sides = pose.new_zeros(ticks, count, 2)
-    speed = pose.new_zeros(ticks, count)
+    yaw = pose.new_zeros(ticks, count)
+    quads = pose.new_zeros(ticks, count, 4, 2)
     valid = torch.zeros(ticks, count, dtype=torch.bool)
-    users = torch.zeros(count, dtype=torch.bool)
-    kinds = torch.full((count,), int(TrackedObjectType.GENERIC_OBJECT), dtype=torch.long)
-    xy[tick, column] = pose[tick, slot, :2]
-    heading[tick, column] = pose[tick, slot, 2:4]
-    sides[tick, column] = size[tick, slot].clamp_min(MIN_BOX_SIDE_M)
-    if velocity is not None:
-        speed[tick, column] = torch.linalg.vector_norm(velocity[tick, slot], dim=-1)
+    xy[tick, column] = pose[:, :2]
+    yaw[tick, column] = cos_sin_to_yaw(pose[:, 2:4])
+    quads[tick, column] = corners
     valid[tick, column] = True
-    # A road user is a track with a road user category in any of its observations, as the evaluators
-    # read road users (`scene_road_users`): a kind other than a generic object.
-    users[column] = category is None
-    if category is not None:
+    speed = None
+    if "velocity" in agents:
+        speed = pose.new_zeros(ticks, count)
+        speed[tick, column] = torch.linalg.vector_norm(agents["velocity"][tick, slot], dim=-1)
+    kinds = torch.full((count,), int(TrackedObjectType.GENERIC_OBJECT), dtype=torch.long)
+    # Without category data all tracks count as road users. Otherwise exclude generic objects.
+    users = torch.ones(count, dtype=torch.bool)
+    if "category" in agents:
         kinds = torch.from_numpy(
-            track_kinds(column.numpy(), (category[tick, slot] - 1).numpy(), count)
+            track_kinds(column.numpy(), (agents["category"][tick, slot] - 1).numpy(), count)
         )
         users = kinds != int(TrackedObjectType.GENERIC_OBJECT)
-    corners = box_corners(
-        torch.cat((xy, heading), -1).flatten(0, 1),
-        torch.zeros(ticks * count, dtype=pose.dtype),
-        sides[..., 1].flatten(),
-        sides[..., 0].flatten(),
-    ).reshape(ticks, count, 4, 2)
-    corners = torch.where(valid[..., None, None], corners, 0.0)
-    users_at = RoadUsers(
-        track_ids=tuple(str(int(i)) for i in unique),
-        types=kinds,
-        xy=xy,
-        yaw=cos_sin_to_yaw(heading),
-        corners=corners,
-        valid=valid,
+    return (
+        RoadUsers(
+            track_ids=tuple(map(str, unique.tolist())),
+            types=kinds,
+            xy=xy,
+            yaw=yaw,
+            corners=quads,
+            valid=valid,
+        ),
+        speed,
+        users,
     )
-    return users_at, speed, users, torch.nn.functional.pad(valid, (0, 0, 0, pad))
+
+
+def _record_contacts(
+    ticks: torch.Tensor,
+    tracks: torch.Tensor,
+    found: EpisodeContacts,
+    kinds: torch.Tensor,
+    faults: torch.Tensor,
+) -> None:
+    """Keep the lowest track ID at the highest priority across ascending batches."""
+    count = len(found.contact)
+    priority = tracks + (~found.at_fault[tracks]).long() * count
+    best = torch.full_like(kinds, 2 * count)
+    best.scatter_reduce_(0, ticks, priority, "amin")
+    take = (best < 2 * count) & ((kinds == ContactKind.NONE) | (~faults & (best < count)))
+    pick = best[take] % count
+    kinds[take] = found.kind[pick].long()
+    faults[take] = found.at_fault[pick]
 
 
 def _red_lights(
@@ -263,46 +322,27 @@ def judge_rollout(
             agents["pose"] = pose_to_local(agents["pose"], row.origin).masked_fill(
                 ~agents["present"][..., None], 0.0
             )
-        built = _tracks(
-            agents["pose"],
-            agents["size"],
-            agents.get("velocity"),
-            agents["id"],
-            agents.get("category"),
-            agents["present"],
-            pad,
-        )
-        if built is None:
+        if not bool(agents["present"].any()):
             continue
-        road, speeds, users, valid = built
-        found = episode_contacts(
-            None if row is None or layout is None else row.scene,
-            ego,
-            road,
-            interval_s=dt,
-            speeds=speeds if "velocity" in agents else None,
-            obstacles=~users,
-            layout=layout,
-        )
-        hit = torch.nonzero(found.contact).flatten()
-        contact[index, found.tick[hit]] = True
-        at_fault[index, found.tick[hit[found.at_fault[hit]]]] = True
-        # One contact per tick names the tick's kind: an at-fault one first, then the lowest track.
-        ticks = found.tick[hit]
-        order = torch.argsort(ticks * 2 + (~found.at_fault[hit]).long(), stable=True)
-        first = torch.ones(len(order), dtype=torch.bool)
-        first[1:] = ticks[order][1:] != ticks[order][:-1]
-        chosen = hit[order[first]]
-        kind[index, found.tick[chosen]] = found.kind[chosen].long()
-        # Each tick's overlap is named the same way, by the first contacts of the tracks touching
-        # then.
-        on = found.touching & found.contact
-        tracks = on.shape[1]
-        rank = torch.where(on, (~found.at_fault).long() * tracks + torch.arange(tracks), 2 * tracks)
-        pick, overlapping = rank.argmin(1), on.any(1)
-        overlap_kind[index, :n] = torch.where(overlapping, found.kind[pick].long(), 0)
-        overlap_fault[index, :n] = overlapping & found.at_fault[pick]
-        violation[index] = _ttc(ego, road, users, valid, dt, pad, layout)
+        for road, speeds, users, area_fault in _track_batches(ego, agents, dt, layout):
+            found = episode_contacts(
+                None if row is None or layout is None else row.scene,
+                ego,
+                road,
+                interval_s=dt,
+                speeds=speeds,
+                obstacles=~users,
+                layout=layout,
+            )
+            hit = torch.nonzero(found.contact).flatten()
+            _record_contacts(found.tick[hit], hit, found, kind[index, :n], at_fault[index, :n])
+            times, touching = torch.nonzero(found.touching & found.contact, as_tuple=True)
+            _record_contacts(
+                times, touching, found, overlap_kind[index, :n], overlap_fault[index, :n]
+            )
+            if not violation[index]:
+                violation[index] = _ttc(ego, road, users, area_fault, dt, pad)
+        contact[index] = kind[index] != ContactKind.NONE
     return {
         "contact": contact,
         "at_fault": at_fault,
@@ -318,35 +358,20 @@ def _ttc(
     ego: EgoTensors,
     road: RoadUsers,
     users: torch.Tensor,
-    valid: torch.Tensor,
+    area_fault: torch.Tensor,
     dt: float,
     pad: int,
-    layout: LaneLayout | None,
 ) -> bool:
     """Whether PDM's time to collision is violated anywhere along the executed ego."""
-    ticks = len(ego.speeds)
-    corners = torch.nn.functional.pad(road.corners, (0, 0, 0, 0, 0, 0, 0, pad))
-    tracks = road.track_tensors()
-    tracks = type(tracks)(
-        corners=corners,
-        valid=valid,
+    speed = torch.hypot(ego.states[:, StateIndex.VELOCITY_X], ego.states[:, StateIndex.VELOCITY_Y])
+    if not bool((speed >= TTC_STANDSTILL_MPS).any()):
+        return False
+    tracks = replace(
+        road.track_tensors(),
+        corners=torch.nn.functional.pad(road.corners, (0, 0, 0, 0, 0, 0, 0, pad)),
+        valid=torch.nn.functional.pad(road.valid, (0, 0, 0, pad)),
         is_agent_instance=users,
-        velocity=tracks.velocity,
-        is_agent_type=tracks.is_agent_type,
     )
-    # An area fault is read only where a served box can be hit within the lookahead.
-    near = torch.zeros(ticks, dtype=torch.bool)
-    for step in ttc_projection_steps(dt):
-        if step >= ticks:
-            continue
-        end = ticks - step
-        distance = torch.linalg.vector_norm(road.xy[step:] - ego.poses[:end, None, :2], dim=-1)
-        near[:end] |= ((distance < TTC_AREA_REACH_M) & road.valid[step:]).any(-1)
-    area_fault = near.clone()
-    if layout is not None and bool(near.any()):
-        rows = torch.nonzero(near).flatten()
-        flags = layout.flags(ego.corners[rows].numpy())
-        area_fault[rows] = torch.from_numpy(flags[0] | flags[1])
     score = ttc_torch(
         ego.corners[None],
         ego.states[None],

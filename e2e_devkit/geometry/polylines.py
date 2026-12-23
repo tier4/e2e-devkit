@@ -187,6 +187,11 @@ def interpolate_at_frames(
     return torch.where(along > 0, torch.lerp(low, high, along), low)
 
 
+def _unwrapped_poses(poses: torch.Tensor) -> torch.Tensor:
+    """Keep the (..., T, 3) planar poses and unwrap yaw along the time axis."""
+    return torch.cat((poses[..., :2], unwrap_yaws(poses[..., 2])[..., None]), dim=-1)
+
+
 def interpolate_poses(
     times: torch.Tensor, poses: torch.Tensor, targets: torch.Tensor, *, extend_end: bool = False
 ) -> torch.Tensor:
@@ -196,7 +201,7 @@ def interpolate_poses(
     float64 (`interpolate_at_arc`) and returned in the poses' dtype. Past either end the pose is
     held; with `extend_end` it continues along the last interval.
     """
-    knots = torch.cat((poses[..., :2], unwrap_yaws(poses[..., 2])[..., None]), dim=-1)
+    knots = _unwrapped_poses(poses)
     return interpolate_at_arc(
         times.double(), knots.double(), targets.double(), extend_end=extend_end
     ).to(poses.dtype)
@@ -205,20 +210,24 @@ def interpolate_poses(
 def poses_at_times(
     poses: torch.Tensor, interval: float, times: torch.Tensor, *, extrapolate: bool = False
 ) -> torch.Tensor:
-    """Return the plans `poses` `(B, N, 3)` `[x, y, yaw]` read at `times` `(K,)` seconds, as `(B, K, 3)` in their dtype and on their device.
+    """Return the plans `poses` `(B, N, 3)` `[x, y, yaw]` at `times` `(K,)` as `(B, K, 3)` in their dtype and on their device.
 
-    Pose `i` is at `(i + 1) * interval` seconds, after a current pose of zeros at 0 s. The poses are
-    interpolated by `interpolate_poses`: held past the last pose or, with `extrapolate`, continued
-    along the last interval.
+    Pose `i` is at `(i + 1) * interval` after the zero pose at time zero. Use the same units for
+    `times` and `interval`. Interpolate linearly with yaw unwrapped from zero. Hold the endpoints
+    unless `extrapolate` continues the last interval past the last pose.
     """
-    knots = F.pad(poses, (0, 0, 1, 0))
-    knot_times = torch.arange(knots.shape[1], dtype=torch.float64, device=poses.device) * interval
-    return interpolate_poses(
-        knot_times.expand(len(poses), -1),
-        knots,
-        times.to(device=poses.device, dtype=torch.float64).expand(len(poses), -1),
-        extend_end=extrapolate,
-    )
+    knots = _unwrapped_poses(F.pad(poses, (0, 0, 1, 0))).double()
+    grid = torch.arange(knots.shape[1], dtype=torch.float64, device=poses.device) * interval
+    targets = times.to(grid).clamp_min(0)
+    # The whole batch shares one time grid. Match np.interp's slope-first order
+    # because rounding the time fraction first can change a threshold decision.
+    index = (torch.searchsorted(grid, targets, right=True) - 1).clamp_max(len(grid) - 2)
+    start = knots[:, index]
+    low = grid[index]
+    slope = (knots[:, index + 1] - start) / (grid[index + 1] - low)[:, None]
+    result = start + slope * (targets - low)[:, None]
+    at_end = targets == grid[-1] if extrapolate else targets >= grid[-1]
+    return torch.where(at_end[:, None], knots[:, -1:], result).to(poses.dtype)
 
 
 def compact_rows(

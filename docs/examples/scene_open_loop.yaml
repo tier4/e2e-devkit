@@ -11,7 +11,7 @@ input:
   # Semantic Scene validation; true by default. Disable only for validated datasets.
   validate: true
 driver:
-  # Importable module:callable returning a Driver with drive_batch(Scenes)->list[PlanningOutput].
+  # Importable module:callable returning a Driver. Each DriverOutput must contain a plan only.
   # The tool supplies device as a keyword; the factory owns model-specific settings.
   factory: your_application.drivers:build_driver
   kwargs: {}  # Passed unchanged, except device is supplied by the worker.

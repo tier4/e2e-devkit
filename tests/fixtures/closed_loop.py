@@ -4,6 +4,7 @@ import numpy as np
 import torch
 from t4scene.requirements import SceneRequirements
 
+from e2e_devkit.data.plans import published_plans
 from e2e_devkit.data.window_id import plan_key
 from e2e_devkit.drivers.constant_velocity import (
     ConstantVelocityAdapter,
@@ -11,7 +12,6 @@ from e2e_devkit.drivers.constant_velocity import (
 )
 from e2e_devkit.drivers.contract import ModelDriver, Planner, PlannerDataAdapter
 from e2e_devkit.geometry.angles import xy_yaw_to_xy_cos_sin
-from e2e_devkit.sim.batched.plans import published_plans
 from e2e_devkit.sim.batched.simulator import Episode
 from tests.fixtures.datalist import identified
 from tests.fixtures.plans import anchored, plan_of
@@ -173,9 +173,9 @@ def step_executor(executor, pose, speed, plan, plan_step, history, dt):
     The motion columns and the speed and steering histories are zero, and every row is active.
     """
     rows = pose.shape[0]
-    motion = torch.zeros(*plan.shape[:2], 3, dtype=plan.dtype)
-    zeros = torch.zeros(rows, history.shape[1], dtype=plan.dtype)
-    active = torch.ones(rows, dtype=torch.bool)
+    motion = plan.new_zeros(*plan.shape[:2], 3)
+    zeros = plan.new_zeros(rows, history.shape[1])
+    active = torch.ones(rows, dtype=torch.bool, device=pose.device)
     return executor.execute(
         pose, speed, plan, motion, plan_step, history, zeros, zeros, active, dt
     )[:2]

@@ -12,6 +12,7 @@ import torch
 
 from e2e_devkit.common.timestamps import NOMINAL_INTERVAL_S
 from e2e_devkit.common.validation import require_float, require_int
+from e2e_devkit.data.plans import PLAN_WIDTH
 from e2e_devkit.data.standstill import STANDSTILL_MPS
 from e2e_devkit.geometry.polylines import arc_lengths
 from e2e_devkit.geometry.transforms import pose_to_local, pose_to_world, unit_poses
@@ -22,7 +23,6 @@ from e2e_devkit.sim.batched.frames import (
     TimeKeyedFrameSelector,
 )
 from e2e_devkit.sim.batched.metrics import ObservedTick, TickObserver
-from e2e_devkit.sim.batched.plans import PLAN_WIDTH
 from e2e_devkit.sim.batched.poses import (
     EGO_SPEED_INDEX,
     EGO_STEERING_INDEX,

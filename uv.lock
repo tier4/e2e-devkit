@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = "==3.12.*"
 conflicts = [[
     { package = "e2e-devkit", group = "ci-cpu" },
@@ -142,6 +142,18 @@ wheels = [
 ]
 
 [[package]]
+name = "carla-driver-interface"
+version = "2.10.1"
+source = { git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=347d8bb912829ce3b41471f834f02708bbd53e46#347d8bb912829ce3b41471f834f02708bbd53e46" }
+dependencies = [
+    { name = "grpcio", marker = "sys_platform != 'emscripten' or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "protobuf" },
+    { name = "scipy" },
+]
+
+[[package]]
 name = "click"
 version = "8.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -190,43 +202,43 @@ wheels = [
 
 [package.optional-dependencies]
 cublas = [
-    { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
-    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 cudart = [
-    { name = "nvidia-cuda-runtime", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cuda-runtime", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 cufft = [
-    { name = "nvidia-cufft", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cufft", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 cufile = [
-    { name = "nvidia-cufile", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cufile", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'aarch64' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (platform_machine == 'x86_64' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform != 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 cupti = [
-    { name = "nvidia-cuda-cupti", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cuda-cupti", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 curand = [
-    { name = "nvidia-curand", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-curand", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 cusolver = [
-    { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
-    { name = "nvidia-cusolver", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
-    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cublas", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cusolver", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 cusparse = [
-    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 nvjitlink = [
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 nvrtc = [
-    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 nvtx = [
-    { name = "nvidia-nvtx", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
+    { name = "nvidia-nvtx", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-10-e2e-devkit-ci-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-10-e2e-devkit-ci-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'linux' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default') or (sys_platform == 'win32' and extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 
 [[package]]
@@ -235,7 +247,7 @@ version = "0.25.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
-    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
     { name = "packaging" },
     { name = "requirements-parser" },
     { name = "tomli" },
@@ -270,7 +282,6 @@ wheels = [
 [[package]]
 name = "e2e-devkit"
 source = { editable = "." }
-default-groups = ["dev", "torch-default"]
 dependencies = [
     { name = "duckdb" },
     { name = "filelock" },
@@ -282,12 +293,15 @@ dependencies = [
     { name = "shapely" },
     { name = "simple-lanelet2" },
     { name = "t4scene", extra = ["maps", "tensor"] },
-    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "extra != 'group-10-e2e-devkit-ci-cpu' or extra == 'group-10-e2e-devkit-torch-default'" },
+    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-10-e2e-devkit-torch-default' or extra != 'group-10-e2e-devkit-ci-cpu'" },
     { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "extra == 'group-10-e2e-devkit-ci-cpu'" },
     { name = "zstandard" },
 ]
 
 [package.optional-dependencies]
+carla = [
+    { name = "carla-driver-interface" },
+]
 closed-loop = [
     { name = "tdigest" },
 ]
@@ -317,6 +331,7 @@ torch-default = [
 [package.metadata]
 requires-dist = [
     { name = "av", marker = "extra == 'video'", specifier = ">=17" },
+    { name = "carla-driver-interface", marker = "extra == 'carla'", git = "https://github.com/xtk8532704/carla_driver_interface.git?rev=347d8bb912829ce3b41471f834f02708bbd53e46" },
     { name = "duckdb", specifier = ">=1.1" },
     { name = "filelock", specifier = ">=4.3.0" },
     { name = "numpy", specifier = ">=1.24" },
@@ -327,12 +342,12 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.10" },
     { name = "shapely", specifier = ">=2.0" },
     { name = "simple-lanelet2", specifier = ">=1.3.0" },
-    { name = "t4scene", extras = ["maps", "tensor"], git = "https://github.com/tier4/T4Scene.git?rev=v1.1.0" },
+    { name = "t4scene", extras = ["maps", "tensor"], specifier = "==1.1.0" },
     { name = "tdigest", marker = "extra == 'closed-loop'", specifier = ">=0.5.2.2" },
     { name = "torch", specifier = ">=2.1" },
     { name = "zstandard", specifier = ">=0.21" },
 ]
-provides-extras = ["training", "closed-loop", "video"]
+provides-extras = ["training", "closed-loop", "carla", "video"]
 
 [package.metadata.requires-dev]
 ci-cpu = [{ name = "torch", specifier = "==2.14.0+cpu", index = "https://download.pytorch.org/whl/cpu", conflict = { package = "e2e-devkit", group = "ci-cpu" } }]
@@ -392,6 +407,27 @@ wheels = [
 [package.optional-dependencies]
 http = [
     { name = "aiohttp" },
+]
+
+[[package]]
+name = "grpcio"
+version = "1.86.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2a/74/da73092a5af63c4b799df7c4062f6523b1a0a934fccdede1cbc2c0445a31/grpcio-1.86.1.tar.gz", hash = "sha256:46458eb6eb1e12552f14fd6ef2d69cab1829828072553d41feb0ba4ec0128ce8", size = 14355934, upload-time = "2026-12-14T19:07:39.191Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bd/55/9b79693c5d8fca430576752f668e897feef2f795f7f7655513711d3d87b4/grpcio-1.86.1-cp312-cp312-linux_armv7l.whl", hash = "sha256:f14a95f9f0f3d70b3dfbe5f867f128023db8ce923531eb3720b96ae47e330b6d", size = 6590117, upload-time = "2026-12-14T19:06:05.553Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/a6/ea59e7fc4b80711aa1ca442346c377749495905a92b00eeaf8d4a1af6cd3/grpcio-1.86.1-cp312-cp312-macosx_11_0_universal2.whl", hash = "sha256:949cfce36daa84449d7b2a65ef3972a0a24b185a4f0da7e673a4e6445d9d076a", size = 12560686, upload-time = "2026-12-14T19:06:07.945Z" },
+    { url = "https://files.pythonhosted.org/packages/02/77/5cba20fac007c5c14e6e31560b05b01c5d77e39ed4f53b52027fa268d9ba/grpcio-1.86.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:97486fc0edbdb0eaf772cc48b9d202753f4cc6d5f0256f8f709183daa18f998c", size = 7149422, upload-time = "2026-12-14T19:06:10.643Z" },
+    { url = "https://files.pythonhosted.org/packages/06/11/b34e07bda7fc225ff2c05dabff6896859f4666286c5043ab0b8da0167e41/grpcio-1.86.1-cp312-cp312-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:a504448adbfa2f4a5b87e6ad8e87c047f3fb625bb0ebc69848bdaf9be5cb8f76", size = 8006319, upload-time = "2026-12-14T19:06:12.839Z" },
+    { url = "https://files.pythonhosted.org/packages/58/8e/c1f39eac3738ac4af0a1de015f29cbd2f2de6deeceea26773e3fe3c05060/grpcio-1.86.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:9c0c24336610a4a02607336b73ddd12d8751cbff6fb1d6e3ba937ef30a3bffb5", size = 7389901, upload-time = "2026-12-14T19:06:14.904Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/e0/22f1b0b2bcc1f578f902563187546b86ed7483006b8545b45856231c89ea/grpcio-1.86.1-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:1a975c4003ae92965a404bc2baa50abd9e0811951f478fa18c0056ee9a509a14", size = 7912350, upload-time = "2026-12-14T19:06:17.196Z" },
+    { url = "https://files.pythonhosted.org/packages/55/10/b16ecb9a463a0273d666654c50b6e5acc0176780b2b661a9b78b2df33ff6/grpcio-1.86.1-cp312-cp312-musllinux_1_2_i686.whl", hash = "sha256:dda03ec9ad13b00bc337c47b00c97d29a09a9b46275c30f91cd11817cea22d0e", size = 9019736, upload-time = "2026-12-14T19:06:19.98Z" },
+    { url = "https://files.pythonhosted.org/packages/fc/71/1e336e2de7d7647e336be15bb708e8112de3575064cac43c22aa300125c7/grpcio-1.86.1-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:ccaa217907b4ed3fb4e26295498cb15afb6f4792945b9bf7358c5cc5d6f3e078", size = 8319922, upload-time = "2026-12-14T19:06:24.208Z" },
+    { url = "https://files.pythonhosted.org/packages/78/26/c484ab7e9063ca7df2ed326248f0f25339dc681696f1e6d68530ac02cfa8/grpcio-1.86.1-cp312-cp312-win32.whl", hash = "sha256:2c741ccf1ed31664e4632a3f339938617855feac1b8ee40db8f2e8c6160fe650", size = 4546126, upload-time = "2026-12-14T19:06:26.252Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/f0/3230c1c94600fca5b30506eb7eeebf9a6ccb328654e6755a5980ba922a3a/grpcio-1.86.1-cp312-cp312-win_amd64.whl", hash = "sha256:0beb4cdc29da9593cb414a63426d0c56197e3b3565aecf814a4114aab1b94332", size = 5369342, upload-time = "2026-12-14T19:06:28.437Z" },
 ]
 
 [[package]]
@@ -523,7 +559,7 @@ version = "2.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ast-serialize" },
-    { name = "librt", marker = "platform_python_implementation != 'PyPy'" },
+    { name = "librt", marker = "platform_python_implementation != 'PyPy' or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
     { name = "mypy-extensions" },
     { name = "pathspec" },
     { name = "typing-extensions" },
@@ -879,7 +915,7 @@ name = "pytest"
 version = "9.0.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
     { name = "iniconfig" },
     { name = "packaging" },
     { name = "pluggy" },
@@ -899,7 +935,7 @@ dependencies = [
     { name = "lightning-utilities" },
     { name = "packaging" },
     { name = "pyyaml" },
-    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "extra != 'group-10-e2e-devkit-ci-cpu' or extra == 'group-10-e2e-devkit-torch-default'" },
+    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-10-e2e-devkit-torch-default' or extra != 'group-10-e2e-devkit-ci-cpu'" },
     { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "extra == 'group-10-e2e-devkit-ci-cpu'" },
     { name = "torchmetrics" },
     { name = "tqdm" },
@@ -1060,11 +1096,15 @@ wheels = [
 [[package]]
 name = "t4scene"
 version = "1.1.0"
-source = { git = "https://github.com/tier4/T4Scene.git?rev=v1.1.0#0e5ab99db01278ede254f7804fd1aa27900dc85f" }
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "protobuf" },
     { name = "shapely" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/15/49/99e5c38d122735ee7511c9d7fdb423a78db50493379c0e14efa2cf19a05b/t4scene-1.1.0.tar.gz", hash = "sha256:b6ad3c3a50f09e31609f5055188e98412f19587b2b70fb6edf800dbc88d68b6f", size = 214124, upload-time = "2026-12-23T03:48:38.993Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bf/cc/7148a32784d76e7b3a3b2ff46c2f734a7a2f9210050ef527908ad48c80c7/t4scene-1.1.0-py3-none-any.whl", hash = "sha256:0f731b26056d3eea2053bdf7ca24d768411575ef7e5261d0a2276bcc495d20a1", size = 101353, upload-time = "2026-12-23T03:48:37.924Z" },
 ]
 
 [package.optional-dependencies]
@@ -1072,7 +1112,7 @@ maps = [
     { name = "simple-lanelet2" },
 ]
 tensor = [
-    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "extra != 'group-10-e2e-devkit-ci-cpu' or extra == 'group-10-e2e-devkit-torch-default'" },
+    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-10-e2e-devkit-torch-default' or extra != 'group-10-e2e-devkit-ci-cpu'" },
     { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "extra == 'group-10-e2e-devkit-ci-cpu'" },
 ]
 
@@ -1164,7 +1204,7 @@ dependencies = [
     { name = "lightning-utilities" },
     { name = "numpy" },
     { name = "packaging" },
-    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "extra != 'group-10-e2e-devkit-ci-cpu' or extra == 'group-10-e2e-devkit-torch-default'" },
+    { name = "torch", version = "2.14.0", source = { registry = "https://pypi.org/simple" }, marker = "extra == 'group-10-e2e-devkit-torch-default' or extra != 'group-10-e2e-devkit-ci-cpu'" },
     { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "extra == 'group-10-e2e-devkit-ci-cpu'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/81/34/39b8b749333db56c0585d7a11fa62a283c087bb1dfc897d69fb8cedbefb1/torchmetrics-1.9.0.tar.gz", hash = "sha256:a488609948600df52d3db4fcdab02e62aab2a85ef34da67037dc3e65b8512faa", size = 581765, upload-time = "2026-03-09T17:41:22.443Z" }
@@ -1177,7 +1217,7 @@ name = "tqdm"
 version = "4.70.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'group-10-e2e-devkit-ci-cpu' and extra == 'group-10-e2e-devkit-torch-default')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/21/3b/6c24bec5be5e743ffd99576daa5cc077722fc7d5bbc00bd133fa0c698dc6/tqdm-4.70.0.tar.gz", hash = "sha256:55b0b0dbd97462d06ebee91e4dac24ed4d4702be82b24f07e6c1d27e08cea220", size = 795438, upload-time = "2026-07-27T11:33:15.271Z" }
 wheels = [

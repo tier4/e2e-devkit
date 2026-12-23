@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 from t4scene.data.ego import TurnIndicator
 
-from e2e_devkit.drivers.contract import StatelessDriver
+from e2e_devkit.drivers.contract import SessionDriver
 from e2e_devkit.evaluation.base.evaluator import EvaluatorInput
 from e2e_devkit.evaluation.evaluators.turn_indicator.evaluator import TurnIndicatorEvaluator
 from e2e_devkit.evaluation.open_loop.runner import (
@@ -72,11 +72,12 @@ def test_the_aggregate_mean_is_the_pass_rate_in_percent():
     }
 
 
-class SignallingPlanner(StatelessDriver):
+class SignallingPlanner(SessionDriver):
     def __init__(self, indicator):
+        super().__init__()
         self.indicator = indicator
 
-    def drive_batch(self, scenes):
+    def plan_batch(self, scenes, sessions, *, model_batch=None):
         return [replace(prediction(scene=scene), turn_indicator=self.indicator) for scene in scenes]
 
 

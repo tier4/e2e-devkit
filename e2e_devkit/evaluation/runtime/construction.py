@@ -8,14 +8,16 @@ factories support external models and any Source without importing them in runne
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from importlib import import_module
+from functools import partial
+from pkgutil import resolve_name
 from typing import Any
 
 from t4scene import PlanningOutput, SceneMetadata
 
 from e2e_devkit.common.devices import resolve_device
+from e2e_devkit.common.validation import require_mapping, require_text
 from e2e_devkit.data.contract import OsmResourceSource
-from e2e_devkit.drivers.contract import BindsMapResources, BindsRank, Closes, Driver
+from e2e_devkit.drivers.contract import BindsMapResources, BindsRank, Closes, Driver, DriverOutput
 from e2e_devkit.evaluation.base.episode_evaluator import (
     EpisodeEvaluator,
     PlanningRecordRequirements,
@@ -25,25 +27,37 @@ from e2e_devkit.evaluation.runtime.inference_identity import inference_identity
 
 
 def factory(spec: Mapping[str, Any], **overrides: Any) -> Any:
-    module, name = spec["factory"].split(":", 1)
-    target: Any = import_module(module)
-    for attribute in name.split("."):
-        target = getattr(target, attribute)
+    """Resolve a configured callable before invoking it so lookup errors identify the factory."""
+    path = require_text(spec.get("factory"), "factory")
+    if ":" not in path:
+        raise ValueError(f"expected a module:callable factory, got {path!r}")
+    try:
+        target = resolve_name(path)
+    except (ImportError, AttributeError, ValueError) as error:
+        raise ValueError(f"cannot resolve factory {path!r}: {error}") from error
+    if not callable(target):
+        raise TypeError(f"factory {path!r} must be callable")
     return target(**{**spec.get("kwargs", {}), **overrides})
 
 
-def build_driver(spec: Mapping[str, Any], *, device: str) -> Driver:
+def build_driver(spec: Mapping[str, Any], *, device: str, control: bool = False) -> Driver:
     """The Driver a ``driver:`` specification names, on ``device``; one that cannot drive a batch is
     closed and refused."""
-    driver = factory(spec, device=device)
+    options = {}
+    if control and "controller" in spec:
+        controller = require_mapping(spec["controller"], "driver.controller")
+        options["controller_factory"] = partial(build_controller, controller, device=device)
+    driver = factory(spec, device=device, **options)
     # A runtime-checkable Protocol only checks that the members exist; its methods must be callable.
     methods = ("drive_batch", "start_session", "close_session")
     try:
         if not isinstance(driver, Driver) or not all(callable(getattr(driver, m)) for m in methods):
             raise TypeError(
                 "the driver factory must return a Driver (drivers.contract.Driver): name,"
-                " requirements, sensors, runs_torch, drive_batch, start_session and close_session"
+                " requirements, sensors, runs_torch, controller_info, drive_batch, start_session and close_session"
             )
+        if (driver.controller_info is not None) != bool(options):
+            raise TypeError("the driver must use the configured controller_factory")
         # A driver offers a capability (PreparesInputs, PreparesMaps, BindsRank, BindsMapResources,
         # Closes) by defining its method; a member set to anything not callable, None included, is
         # broken.
@@ -55,6 +69,32 @@ def build_driver(spec: Mapping[str, Any], *, device: str) -> Driver:
             driver.close()
         raise
     return driver
+
+
+def build_controller(spec, *, device):
+    """Build a case's configured Controller and require its public methods and Scene requirements."""
+    from t4scene.requirements import SceneRequirements
+
+    from e2e_devkit.drivers.controllers.contract import Controller
+
+    controller = factory(spec, device=device)
+    if not (
+        isinstance(controller, Controller)
+        and isinstance(controller.name, str)
+        and controller.name
+        and isinstance(controller.requirements, SceneRequirements)
+        and (
+            controller.period_ns is None
+            or (type(controller.period_ns) is int and controller.period_ns > 0)
+        )
+        and callable(controller.control)
+    ):
+        if isinstance(controller, Closes):
+            controller.close()
+        raise TypeError(
+            "the controller factory must return a Controller with name, requirements, period_ns and control"
+        )
+    return controller
 
 
 def build_scene_driver(config: Any, source: Any) -> tuple[Driver, dict[str, Any]]:
@@ -75,11 +115,20 @@ def build_scene_driver(config: Any, source: Any) -> tuple[Driver, dict[str, Any]
     return driver, identity
 
 
-def planning_outputs(plans: Sequence[PlanningOutput], expected_count: int) -> list[PlanningOutput]:
-    """Require one PlanningOutput for every input Scene."""
-    if len(plans) != expected_count or any(not isinstance(plan, PlanningOutput) for plan in plans):
-        raise ValueError("drive_batch must return one PlanningOutput per Scene")
-    return list(plans)
+def planning_outputs(outputs: Sequence[DriverOutput], expected_count: int) -> list[PlanningOutput]:
+    """Extract the plan from each planning-only Driver response."""
+    plans = [
+        o.planning
+        for o in outputs
+        if isinstance(o, DriverOutput)
+        and isinstance(o.planning, PlanningOutput)
+        and o.control is None
+    ]
+    if len(plans) != len(outputs) or len(plans) != expected_count:
+        raise ValueError(
+            "drive_batch must return one DriverOutput per Scene with a PlanningOutput and no control"
+        )
+    return plans
 
 
 def metadata(value: SceneMetadata) -> dict[str, Any]:

@@ -20,6 +20,7 @@ from e2e_devkit.common.timestamps import ns_to_s
 from e2e_devkit.data.scene_times import scene_step_ns
 from e2e_devkit.data.window_id import plan_key
 from e2e_devkit.drivers.contract import (
+    ControllerFactory,
     ModelBatch,
     ModelDriver,
     ModelInput,
@@ -88,11 +89,15 @@ class ConstantVelocityPlanner(Planner):
 
 
 def constant_velocity_driver(
-    num_poses: int = 40, device: str | torch.device | None = None
+    num_poses: int = 40,
+    device: str | torch.device | None = None,
+    *,
+    controller_factory: ControllerFactory | None = None,
 ) -> ModelDriver:
     """A Driver factory for ``driver:`` configurations; ``device`` is not used."""
     return ModelDriver(
         ConstantVelocityPlanner(),
         ConstantVelocityAdapter(num_poses),
         "constant_velocity",
+        controller_factory=controller_factory,
     )

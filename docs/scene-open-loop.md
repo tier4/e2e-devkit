@@ -1,7 +1,6 @@
 # Scene-based open-loop tools
 
-The shared Scene open-loop tool consumes T4Scene and a Driver returning a PlanningOutput
-per Scene for scoring.
+The shared Scene open-loop tool consumes T4Scene and scores the `PlanningOutput` in each `DriverOutput.planning`.
 It loads a batch, infers, persists predictions and scores the same in-memory Scenes.
 Reports include cases, per-evaluator JSONL, label/tag summaries and optional PNGs.
 
@@ -10,16 +9,15 @@ visualization calls.
 Reusable evaluators and ordinary numerical/plotting utilities remain independent
 of model adapters and dataset-specific selection.
 
-Open-loop samples use independent `Driver` calls. The runner does not open policy
-sessions or pass session IDs. `SessionDriver` is available for integrations that
-explicitly manage policy sessions; passing one here uses temporary sessions on
-Scene calls, not persistent per-recording state. See [Driving strategies](driver.md).
+Open-loop calls the same `drive_batch` as closed loop with no session IDs.
+Each sample has temporary planning state. The job ignores `driver.controller`
+and excludes it from model identity. See [Driving strategies](driver.md).
 
 ## Integration prerequisites
 
 A `driver:` factory, written as `module:callable`, receives `device` and configured
 keyword arguments. It returns a `Driver` (`drivers/contract.py`), whose
-`drive_batch(list[T4Scene]) -> list[PlanningOutput]` the job calls. Optional `close()` is called
+`drive_batch(list[T4Scene]) -> list[DriverOutput]` the job calls. Optional `close()` is called
 at job completion. The runner validates declared input requirements and passes
 the Scene to the Driver unchanged, including any requested model_data. A `ModelDriver` composes the adapter with the raw batch Planner; the adapter
 owns observation selection, cache handling and validation.

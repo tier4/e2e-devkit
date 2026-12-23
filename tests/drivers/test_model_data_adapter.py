@@ -130,7 +130,7 @@ def test_planner_composes_prepared_and_scene_paths():
     scenes = [T4Scene(SceneMetadata("sample"), np.array([0]), 0) for _ in range(2)]
     assert len(planner.predict_batch(planner.adapter.build_input_batch(scenes))) == 2
     assert len(planner.drive_batch(scenes)) == 2
-    assert planner.drive(scenes[0]).poses.shape == (1, 3, 3)
+    assert planner.drive(scenes[0]).planning.poses.shape == (1, 3, 3)
     with pytest.raises(TypeError):
         BasePlanner()
 

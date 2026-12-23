@@ -16,6 +16,7 @@ import torch
 
 from e2e_devkit.common.extras import require_extra
 from e2e_devkit.common.validation import require_float, require_int, require_mapping
+from e2e_devkit.data.standstill import STANDSTILL_MPS
 from e2e_devkit.evaluation.closed_loop.segments import (
     GT_DIFF_BIN,
     NEAR_MISS_M,
@@ -270,6 +271,14 @@ def closed_loop_rows(
             row[name] = {key: block[key] for key in keys}
         if comfort is not None:
             row["comfort"] = {key: value[index].item() for key, value in comfort.items()}
+            recorded = results["route_speeds"][index, :frames]
+            if (
+                entry.perception_mode == "replayer"
+                and results["speed"][index, 0].abs() <= STANDSTILL_MPS
+                and recorded[0] <= STANDSTILL_MPS
+                and (recorded > STANDSTILL_MPS).any()
+            ):
+                row["did_not_depart"] = row["comfort"]["max_speed_mps"] <= STANDSTILL_MPS
         side: dict[str, Any] = {"route": entry.route_id}
         for name, values in clearances.items():
             series = values[index][live[index]].to(torch.float32).numpy()
@@ -394,6 +403,15 @@ def pool_gt_deviation(items: list[dict], steps_key: str) -> dict:
     }
 
 
+def _departure_counts(eligible: int, missed: int) -> dict:
+    """Pool unassisted replay starts where the recorded ego moved away from rest."""
+    return {
+        "n_departure_opportunities": eligible,
+        "n_did_not_depart": missed,
+        "did_not_depart_rate": missed / eligible if eligible else None,
+    }
+
+
 def summarize(rows: list[dict], digests: list[dict]) -> dict:
     """The group summary of `rows`, whose `passed` verdicts it counts."""
     n = len(rows)
@@ -423,6 +441,10 @@ def summarize(rows: list[dict], digests: list[dict]) -> dict:
     diverged = terminations.get("diverged", 0)
     return {
         "n_segments": n,
+        **_departure_counts(
+            sum("did_not_depart" in row for row in rows),
+            sum(row.get("did_not_depart", False) for row in rows),
+        ),
         "total_steps": total,
         "gt_total_steps": sum(row["frames"] for row in rows),
         "mean_route_completion": float(np.mean([r["route_completion"] for r in rows]))
@@ -480,6 +502,10 @@ def groups_manifest(summaries: list[dict]) -> dict:
     n = sum(s["n_segments"] for s in summaries)
     out = {
         "n_groups": len(summaries),
+        **_departure_counts(
+            sum(s["n_departure_opportunities"] for s in summaries),
+            sum(s["n_did_not_depart"] for s in summaries),
+        ),
         "n_segments": n,
         "total_steps": sum(s["total_steps"] for s in summaries),
         "gt_total_steps": sum(s["gt_total_steps"] for s in summaries),

@@ -41,7 +41,7 @@ dependencies = [
     "pyarrow>=17",
     "shapely>=2.0",
     # Stable T4Scene API and wire contract.
-    "t4scene[maps,tensor] @ git+https://github.com/tier4/T4Scene.git@v1.1.0",
+    "t4scene[maps,tensor]==1.1.0",
     "zstandard>=0.21",
     "torch>=2.1",
     # PyTorch uses filelock. Keep the security floor in the wheel metadata.
@@ -59,6 +59,10 @@ training = [
 ]
 closed-loop = [
     "tdigest>=0.5.2.2",
+]
+# Policy transport only. Install the ACS runner and CARLA separately.
+carla = [
+    "carla-driver-interface @ git+https://github.com/xtk8532704/carla_driver_interface.git@347d8bb912829ce3b41471f834f02708bbd53e46",
 ]
 # PyAV reads cameras stored as mp4; 17 is the first with a threaded scaler and the stream index.
 video = ["av>=17"]
@@ -106,7 +110,7 @@ known_first_party = ["e2e_devkit"]
 # ROS imports are supplied by a sourced ROS workspace, not PyPI. The extras'
 # packages are imported through `require_extra`, which deptry does not follow.
 # PyTorch imports filelock, whose minimum version includes security fixes.
-per_rule_ignores = { DEP001 = ["ament_index_python", "rosbag2_py", "rclpy", "t4scene_generation"], DEP002 = ["mypy", "pytest", "ruff", "pytorch-lightning", "tdigest", "av", "filelock"] }
+per_rule_ignores = { DEP001 = ["ament_index_python", "rosbag2_py", "rclpy", "t4scene_generation"], DEP002 = ["mypy", "pytest", "ruff", "pytorch-lightning", "tdigest", "av", "filelock", "carla-driver-interface"] }
 package_module_name_map = { simple-lanelet2 = ["lanelet2", "autoware_lanelet2_extension_python"], pillow = ["PIL"] }
 
 [tool.ruff]

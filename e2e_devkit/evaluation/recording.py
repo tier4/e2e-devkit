@@ -196,7 +196,7 @@ class EvaluationRunWriter:
         self._rows: dict[str, dict[str, Any]] = {}
         self.maps = MapResourceStore(map_encoding="simple_lanelet2_snapshot")
 
-    def _scene(self, scene: T4Scene | None, path: str) -> dict[str, str]:
+    def write_scene(self, scene: T4Scene | None, path: str) -> dict[str, str]:
         """Write a Scene and share map geometry by SDK resource digest."""
         if scene is None:
             raise ValueError(f"missing Scene for {path}")
@@ -270,14 +270,14 @@ class EvaluationRunWriter:
         """Encode the evidence inside the directory reserved for this case."""
         files: dict[str, Any] = {}
         if case.executed_scene is not None:
-            files.update(self._scene(case.executed_scene, f"{prefix}/executed.pb"))
+            files.update(self.write_scene(case.executed_scene, f"{prefix}/executed.pb"))
         if source_index is not None:
             files["source_index"] = source_index
         elif case.reference_scene is not None:
-            files["reference"] = self._scene(case.reference_scene, f"{prefix}/reference.pb")
+            files["reference"] = self.write_scene(case.reference_scene, f"{prefix}/reference.pb")
         if case.planning_scenes:
             files["observations"] = [
-                self._scene(scene, f"{prefix}/observations/{i}.pb")
+                self.write_scene(scene, f"{prefix}/observations/{i}.pb")
                 for i, scene in enumerate(case.planning_scenes)
             ]
         for name, batch in (
@@ -310,12 +310,17 @@ class EvaluationRunWriter:
         data_list: str | Path | None = None,
         scene_source: str | Path | None = None,
         identity: str | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> Path:
         """Publish the index after the final case, with the original selection identity if used."""
         index: dict[str, Any] = {
             "format_version": RUN_FORMAT_VERSION,
             "cases": list(self._rows.values()),
         }
+        if metadata is not None:
+            if {"cases", "format_version", "source"} & metadata.keys():
+                raise ValueError("run metadata cannot override the recording index")
+            index.update(metadata)
         if data_list is not None and scene_source is not None:
             raise ValueError("use either data_list or scene_source")
         if data_list is not None or scene_source is not None:
@@ -326,7 +331,9 @@ class EvaluationRunWriter:
                 key: str(Path(path).resolve()),  # type: ignore[arg-type]
                 "identity": require_text(identity, "reference snapshot"),
             }
-        return write_json_atomic(self.root / "run.json", index, allow_nan=False)
+        path = write_json_atomic(self.root / "run.json", index, allow_nan=False)
+        self.index = index
+        return path
 
 
 class EvaluationRunReader:

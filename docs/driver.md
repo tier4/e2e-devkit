@@ -3,7 +3,7 @@
 [`drivers/contract.py`](../e2e_devkit/drivers/contract.py) holds the whole driver contract:
 
 - `Driver` is what every job calls: a `name`, its Scene `requirements`, the `sensors` a closed-loop
-  or replay job decodes for it, `runs_torch`, `drive_batch(scenes, session_ids=None)` and the
+  or replay job decodes for it, `runs_torch`, `controller_info`, `drive_batch` and the
   session hooks `start_session`/`close_session`. It is a `Protocol`; the jobs check it when they
   build a driver.
 - Optional capabilities: `PreparesInputs` (`prepare_batch`, inputs built ahead on the open-loop
@@ -11,10 +11,11 @@
   `BindsMapResources` (`bind_map_resources`) and `Closes` (`close`, called once when the job ends). A driver offers
   one by defining its method; the jobs refuse a driver that sets one to anything not callable,
   `None` included.
-- `ModelDriver` composes a `Planner` and a `PlannerDataAdapter`; Scene calls and prepared-batch
-  calls produce `PlanningOutput` values. `SessionDriver` adds per-rollout sessions.
-- `StatelessDriver` gives a driver without a model or sessions the members it does not need to
-  write (`EgoPlansDriver` is one).
+- `SessionDriver` implements `drive` and `drive_batch`. Each Scene gets one `DriverOutput`
+  with optional T4Scene `planning` and `control` decisions. A driver without a model
+  implements `plan_batch(scenes, sessions, *, model_batch=None)` on this base.
+- `ModelDriver(SessionDriver)` implements planning with a `Planner` and a
+  `PlannerDataAdapter`. Both independent samples and rollouts use this class.
 - `observation(scene)` is the part of a Scene a driver may see; an adapter's `prepare_scene` cuts
   with it.
 
@@ -31,8 +32,8 @@ class MyPlanner(Planner):
 
 
 driver = ModelDriver(MyPlanner(runtime), adapter)
-plan = driver.drive(scene)  # PlanningOutput
-plans = driver.drive_batch(scenes)
+plan = driver.drive(scene).planning  # PlanningOutput
+plans = [output.planning for output in driver.drive_batch(scenes)]
 ```
 
 ## Constant-velocity baseline
@@ -59,6 +60,8 @@ Configure map/goal fields and sensor channels/sweeps in the Source and job setti
 adapter declares the fields it needs through `requirements`.
 
 ## Recorded replay
+
+For interactive simulator scenarios instead of recorded replay, see [CARLA closed loop](carla.md).
 
 A model-owned Driver needs no registration, only a factory.
 For open-loop inference and scoring, give its factory to the
@@ -171,15 +174,28 @@ the observation can use it only at its recorded ego pose.
   (default 1, a plan every tick), `simulator.goal_reach_m` the goal radius and `simulator.episode_s`
   the seconds of recording a row covers. `simulator.max_steps_per_frame` bounds the ticks per
   recorded frame (default: the perception mode's); 1 under `replayer` ends a row with its recording.
-- `executor` is `{name: placed | pure_pursuit | autoware_control, params}`
-  (default `placed`; `autoware_control` takes `params_dir`, [below](#ego-executors)). The engine passes the tick length and each row's vehicle (the
+- Leave `simulator.rolling_start_mps` unset to evaluate departure. To evaluate tracking
+  after departure, set it to a positive speed in m/s. Devkit starts at the first row
+  in the requested span where the recorded planar speed reaches that value and the
+  Driver has any required tracked-object observation. The recorded history before
+  handover initializes the Driver and executor. The original end stays fixed.
+  A span with no qualifying row or fewer than two rows remaining fails explicitly.
+  Compare runs only at the same handover. The segment and trace retain `start_row`,
+  `model_start_row` and `stop_row_exclusive`.
+- For `replayer`, `did_not_depart` is present when both egos start at rest and the
+  recording subsequently exceeds the 0.5 m/s standstill threshold. It is true if
+  the simulated speed never exceeds that threshold. Group and overall summaries
+  report `n_departure_opportunities`, `n_did_not_depart` and `did_not_depart_rate`
+  (null without opportunities). This diagnostic does not change the pass rules.
+- `executor` is `{name: placed | pure_pursuit | module:class, params}`
+  (default `placed`, see [ego executors](#ego-executors)). The engine passes the tick length and each row's vehicle (the
   Scene's `EgoShape` values); `pure_pursuit` is a bicycle model at the rear axle and converts from base_link with
   `base_link_to_rear_axle`. `pure_pursuit` steers to the plan pose `lookahead_s` ahead (default 1 s; `null` takes
-  Autoware's distance rule), reaches the commanded curvature `steer_delay_s` late with a `steer_lag_s` lag, and
+  a speed-dependent distance), reaches the commanded curvature `steer_delay_s` late with a `steer_lag_s` lag, and
   covers the plan's next step through an acceleration lag `accel_lag_s` (`longitudinal: first_step`, the default)
-  or under the deployed stack's node, stop point fixer and PID controller (`longitudinal: autoware`, reading the
+  or under the reference stop fixer and PID controller (`longitudinal: pid`, reading the
   speed `controller_speed_lag_s` late). The simulated ego's speed, steering angle and
-  yaw rate are those its executor reports (`autoware_control`: the vehicle model's). An executor
+  yaw rate are those its executor reports. An executor
   that reports none (`placed`, `pure_pursuit`) gets the kinematic steering
   angle, atan(wheel base x yaw rate / speed) of each tick at the speed it started with, within
   +-0.7 rad, the last angle held below 0.5 m/s, and the yaw rate of its pose change; an episode
@@ -293,15 +309,11 @@ the observation can use it only at its recorded ego pose.
 - `--timing` adds up the wall time of each rollout stage (scoring and the route traces), synchronising the GPU
   around each stage, prints the table and writes it to `<output-dir>/timing_<rank>.json`.
 
-The `autoware_control` ego executor ([below](#ego-executors)) is opt-in, and only it needs a ROS 2
-and Autoware build: a Python module `autoware_control` that binds Autoware's controllers and vehicle
-model, and the vehicle's parameter files. The devkit holds neither; the project that runs the
-executor builds the module, pins the Autoware sources and the parameters, and passes their folder.
-The module's interface is [specified below](#the-autoware_control-binding). Its
-`pilot_auto_control_commit` and `universe_commit`, the commits its controllers and its vehicle model
-were compiled from, enter the closed-loop run's scope as `executor.build`, which `run.json` keeps as
-its `source.components` fingerprint; the other executors record nothing. A missing module stops
-the command before any row is read.
+External executors are selected by the trusted Python class path in `executor.name`.
+Before rollout, the executor checks its native dependencies and returns a mapping of
+component names to revisions. The run includes the entire mapping as `executor.build`
+when computing the `source.components` fingerprint in `run.json`. An executor can report
+separate revisions for its controller and vehicle model.
 
 ## Closed-loop results
 
@@ -333,55 +345,29 @@ perception mode, after Autoware's perception reproducer.
 ### Ego executors
 
 An executor moves the ego one tick along its latest plan and reports its pose and speed, and
-optionally its steering angle and yaw rate. It takes the plans as `sim.batched.plans.published_plans` makes them: per
-point `[x, y, cos, sin, speed, acceleration, front wheel angle]`, the last three columns derived from
-the model's poses (the speed from the distance between points, the acceleration from the speeds, no
-wheel angle).
+optionally its steering angle and yaw rate. It takes `[x, y, cos, sin, speed, acceleration, front wheel angle]`
+per point. [Plan publication](../e2e_devkit/data/README.md) keeps the selected candidate's
+provided motion targets, including explicit zero. Pose-only plans still use segment speeds,
+forward differences of speed and zero front wheel angle.
 
-- `autoware_control`: Autoware's trajectory follower, the MPC lateral and PID longitudinal
-  controllers of `pilot_auto_control`, drives `autoware_universe`'s simple planning simulator's
-  delayed steering-and-acceleration vehicle model, one of each per ego, on the simulation clock.
-  Within each tick the vehicle model steps at its own period and the controllers at `ctrl_period`.
-  A plan reaches the controllers `planner_latency_s` after the frame it was planned from, with the
-  speed, acceleration and front wheel angle columns of the published plan. The executor's params are
-  `params_dir` (the vehicle's parameter files, `<name>.param.yaml`, including `vehicle_info`),
-  `controller_files` and `plant_files` (the names of the files the controllers and the vehicle model
-  read inside `params_dir`: the file set is part of the contract with the binding),
-  `planner_latency_s` (measured on the vehicle) and optionally `wheel_base_atol_m` (default 0.05):
-  routes whose wheel base differs from `vehicle_info`'s by more are refused. The controllers of a
-  batch step on one thread per usable CPU, while the observers measure the tick. The stages of
-  Autoware's planning pipeline between the planner and the controller (trajectory modifier, selector
-  and validator) are not simulated.
-- `placed`: the ego is placed on the plan's pose of each tick.
-- `pure_pursuit`: a kinematic tracker of the plan.
+- `placed` puts the ego on the plan at each tick.
+- `pure_pursuit` applies a kinematic bicycle model. The controllers in
+  `drivers.controllers` compute curvature and longitudinal commands in batches.
+  The executor applies delays, supplies feedback and integrates vehicle motion.
+  The PID reference runs three control cycles per replay step. Its speed smoothing
+  and stop rules approximate a deployed stack without loading native controllers.
+- A trusted `module:class` implements `sim.batched.executors.ExternalExecutor`.
+  Its static `build()` returns a mapping of build names to version strings.
+  The class receives `vehicle` (one row of five EgoShape values per ego) and the
+  entries in `params` as keyword arguments. It declares `concurrent` and implements
+  `prepare`, `execute` and `restart` like the built-ins. It receives at least two
+  history frames and returns `Executed`. An executor with a native control loop can
+  keep its substeps, bindings and vehicle-specific conversions in its own package.
 
-#### The `autoware_control` binding
-
-The module is imported only when this executor is built. It exposes:
-
-- `pilot_auto_control_commit: str`, the `pilot_auto_control` commit its controllers were compiled
-  from.
-- `universe_commit: str`, the `autoware_universe` commit its vehicle model was compiled from.
-- `interface_version: int`, required. It must equal `AUTOWARE_CONTROL_INTERFACE_VERSION`
-  (`e2e_devkit.sim.batched.executors`, now 2). A binding without it, or with another version,
-  is refused when the executor is built. Both are raised together whenever any of `Fleet`'s
-  arguments, array layouts, units or meanings below changes: a stale build can keep the shapes and
-  change what they mean, which the per-tick shape check of `advance`'s result cannot see. The
-  project that builds the binding asserts in its tests that the two are equal.
-- `Fleet(controller_params: list[str], plant_params: list[str], size: int, workers: int)`: `size`
-  independent controller-and-vehicle pairs (the batch rows); the lists hold paths of parameter
-  files, the controllers' and the vehicle model's; `workers` threads step the rows.
-- `Fleet.reset(rows: int64[K], states: float64[K, 6], time_ns: int)`: start the pairs of `rows` over
-  at `states` = `[x (m), y (m), yaw (rad), speed (m/s), steering tire angle (rad), acceleration
-  (m/s^2)]` at simulation time `time_ns` (int, nanoseconds).
-- `Fleet.receive(rows: int64[K], trajectories: float64[K, N, 7], stamps_ns: int64[K],
-  arrivals_ns: int64[K])`: hand each row a trajectory, stamped `stamps_ns` and reaching its
-  controller at `arrivals_ns`; a trajectory point is `[x (m), y (m), yaw (rad), speed (m/s),
-  acceleration (m/s^2), front wheel angle (rad), time from the stamp (s)]`.
-- `Fleet.advance(rows: int64[K], until_ns: int) -> (state, _)`: step the pairs of `rows` to
-  `until_ns`; `state` is `float64[K, 7]` `[x, y, yaw, speed, steering tire angle, acceleration, yaw
-  rate]` in m, rad, m/s, rad, m/s^2 and rad/s, in the order of `rows`; column 5 is not read. The
-  second item is ignored.
+For existing jobs using `longitudinal: autoware` on the bicycle model, set
+`longitudinal: pid`. For the native `autoware_control` executor, use the class path
+`evaluation.e2e_devkit.autoware_executor:AutowareControlExecutor` from Meta
+with the original parameter mapping.
 
 ### The `replayer` perception mode
 
@@ -465,8 +451,8 @@ equivalence across runtimes or hardware.
 |---|---|
 | `PlannerDataAdapter` | Scene input requirements, observation selection, feature construction, batching and decoding to `PlanningOutput` |
 | `Planner` | Execute prepared batches and return model-owned raw predictions |
-| `ModelDriver` | Compose adapter and planner, returning one `PlanningOutput` per Scene |
-| `SessionDriver` | Policy session registry, lifecycle hooks and per-session tick accounting |
+| `ModelDriver` | Run the adapter and planner on the rows due for planning |
+| `SessionDriver` | Manage state, references and optional controllers, return one `DriverOutput` per Scene |
 
 The Planner has no adapter. The ModelDriver does not implement model-specific history
 selection, cache handling, tensor construction or output resampling. Simulators own
@@ -499,7 +485,8 @@ Scene entry points check that one plan is returned for each input Scene.
 Decoded objects are retained without copying, so their identity is preserved in
 open-loop evidence. Callers must not mutate borrowed outputs during evaluation.
 
-`validate_output` checks public planning types. Concrete adapters can additionally
+`validate_outputs` checks independent predictions together on each device.
+Adapters overriding `validate_output` retain their per-plan checks. Concrete adapters can additionally
 check their own output format, including their trajectory grid and any resampling.
 There is no default trajectory grid imposed by the generic ModelDriver. Evaluators decide
 whether a supplied trajectory has the time coverage/alignment needed by their metric.
@@ -554,28 +541,47 @@ Model-private values such as logits and prior trajectories stay with the model i
 
 ## Optional policy sessions
 
-```python
-from e2e_devkit.drivers.contract import SessionDriver
+Use a single Driver per worker. The caller assembles the Scene windows and determines
+which decisions are due. `drive_batch(scenes, session_ids=None, *, requests=None)`
+returns one `DriverOutput` per row, in input order. Requests default to planning only.
+Open-loop uses independent temporary sessions and can pass prepared inputs as
+`model_batch` for a full planning batch. `ModelDriver.predict_batch(prepared)` is the
+lower-level model call and still returns plans directly, without lifecycle hooks.
 
-driver = SessionDriver(planner, adapter)
-session = driver.start_session("episode")
-plan = driver.drive(scene, session_id="episode")
-driver.close_session("episode")
+| Caller | Session lifetime | Decisions |
+|---|---|---|
+| Open-loop | One sample | Plan once, score `output.planning` |
+| Batched replay | One episode per row | Plan when due, let the configured executor track it |
+| CARLA trajectory | One rollout attempt | Send the plan to ACS for tracking |
+| CARLA control | One rollout attempt | Use the plan and control flags on each ACS request |
+
+```python
+from e2e_devkit.drivers.contract import DecisionRequest, ModelDriver
+
+driver = ModelDriver(planner, adapter, controller_factory=make_controller)
+try:
+    driver.start_session("episode")
+    both = driver.drive(scene, "episode", request=DecisionRequest(control=True))
+    follow = driver.drive(next_scene, "episode", request=DecisionRequest(plan=False, control=True))
+    assert follow.planning is None and follow.control is not None
+    assert both.planning is not None and both.control is not None
+finally:
+    driver.close()
 ```
 
-`SessionDriver` extends `ModelDriver` and requires an explicit planning adapter.
-A named session owns `state` and a completed-call `tick` counter.
-The caller supplies assembled Scene windows; the Driver does not accumulate them.
-Use one Driver per worker.
+Each named session owns its state and a fresh controller, if configured. One batch
+can mix requests across different sessions. Only the rows due for planning enter
+the model, together. A control-only tick uses the latest anchored reference and
+the current observation. Before the first plan it returns an empty decision.
+The controller gets history through the current row. A failed control batch
+closes every session whose controller was invoked, since native clocks can
+already have advanced. Open a new session to retry.
 
-The Runner or serving bridge opens and closes sessions; SessionDriver owns the
-corresponding policy state. It does not advance a simulator or record an entire
-rollout. Hooks receive DriverSession, but no state is automatically injected into
-the Planner or adapter. The inherited `predict_batch` is a session-free prepared
-execution path: it does not call lifecycle hooks or advance ticks. Use `drive` or
-`drive_batch` with session IDs when lifecycle handling is needed.
-
-Evaluation-specific orchestration belongs under `evaluation/`, separate from policy state.
+To migrate a model, keep the planner and adapter and construct `ModelDriver`.
+Read `.planning` from Scene calls. For a custom driver previously based on
+`StatelessDriver`, subclass `SessionDriver`, call `super().__init__()` in custom
+constructors and implement `plan_batch` in place of `drive_batch`. For live control
+accept and pass through the `controller_factory` keyword. See [CARLA](carla.md).
 
 `validate_session_scene`, `finish` and `on_tick` receive the complete caller-supplied
 Scene, including recorded future rows and opaque `model_data`. The driver supplies the
@@ -584,12 +590,15 @@ For example, an adapter may explicitly consume recorded future traffic
 lights while selecting historical ego/object inputs. Hooks that build model inputs
 must use that adapter policy rather than reading unrestricted Scene fields directly.
 `finish` postprocesses the plan. The final plan's anchor is checked against the Scene tick even
-for planning-only calls: an absent anchor is filled from the Scene and a future
-anchor is rejected. A cached older plan keeps its original time and coordinates;
-the strategy must retain and use its original anchor transform.
-All final plans are checked before any `on_tick` runs. Update session
-state only in non-failing `on_tick` hooks; arbitrary model/hook side effects are not
-rolled back. Temporary sessions are all offered cleanup even if one cleanup fails.
+for planning-only calls. A future anchor is rejected. A cached plan keeps its original
+anchor. Live control requires a fresh plan whenever planning is requested.
+All final plans are checked before any `on_tick` runs. Commit planner state in
+non-failing `on_tick` hooks. If planning itself advances a native session
+(for example, a warm-started optimizer), set `planning_advances_session = True`
+on the driver. A batch failure then closes every named session sent to
+`plan_batch`. Start fresh sessions before retrying those rows. Control-only
+rows retain their references unless their controller ran.
+Temporary sessions are all offered cleanup even if one cleanup fails.
 An inference failure remains primary if cleanup also fails.
 
 ## PyTorch implementation helper
@@ -598,7 +607,7 @@ An inference failure remains primary if cleanup also fails.
 Subclass `TorchPlanner` with `load_model()` and `run(model, batch)`; optionally override
 `prepare_batch` for device placement or model-specific sampling noise. Loading is lazy,
 and `run` executes under `torch.inference_mode`. Model weights and runtime cleanup
-remain model/caller-owned. Closing a rollout session only invokes its lifecycle hook.
+remain model/caller-owned. Closing a session runs its lifecycle hook and releases its controller.
 
 Batches may carry adapter-owned output-conversion context alongside features. `run`
 must select the keys consumed by its model. For example, filter an adapter's exact

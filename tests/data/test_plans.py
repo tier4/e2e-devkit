@@ -109,6 +109,26 @@ def test_resampling_together_keeps_each_tensor_plan_in_the_graph():
         assert torch.equal(tensor.grad, alone.grad * scale)
 
 
+def test_batch_keeps_optional_targets_for_all_candidates():
+    poses = np.zeros((2, 2, 3))
+    targets = np.array([[1.0, 3.0], [5.0, 9.0]])
+    a = PlanningOutput(
+        0,
+        200_000_000,
+        poses,
+        longitudinal_velocity_mps=targets,
+        acceleration_mps2=-targets,
+        front_wheel_angle_rad=targets / 10,
+    )
+    b = PlanningOutput(1, 200_000_000, poses)
+    x, y = resample_plans([a, b], 4, 100_000_000)
+    expected = np.array([[1.0, 1.0, 2.0, 3.0], [5.0, 5.0, 7.0, 9.0]])
+    np.testing.assert_allclose(x.longitudinal_velocity_mps, expected)
+    np.testing.assert_allclose(x.acceleration_mps2, -expected)
+    np.testing.assert_allclose(x.front_wheel_angle_rad, expected / 10)
+    assert y.longitudinal_velocity_mps is None
+
+
 def test_a_time_is_past_the_record_beyond_one_rounding_step():
     """``0.1 * 3`` is one float step above ``0.3`` and names the same recorded time."""
     assert 0.1 * 3 > 0.3

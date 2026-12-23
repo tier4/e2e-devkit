@@ -217,3 +217,41 @@ def test_a_longer_overlap_is_still_refused():
     recorded, executed = run(old_until=10), run(old_until=12)
     with pytest.raises(ValueError, match="same Scene row"):
         aligned_execution(recorded, executed, ALIASES, SHAPE, what="margin")
+
+
+def test_long_rollout_bounds_track_history_and_preserves_priority(monkeypatch):
+    """Changing slots and a later at-fault track must not change first contacts or TTC."""
+    from e2e_devkit.evaluation.closed_loop import judging
+
+    ticks = 30
+    data = _rollouts([REAR, (5.4, -8.0, 0.0, 8.0), FRONT], ticks=ticks)
+    data["agent_id"] = data["agent_id"].clone()
+    data["agent_id"][0, 16:, 1] = torch.arange(100, 100 + ticks - 16)
+    for name, tensor in data.items():
+        if name.startswith("agent_"):
+            data[name] = tensor.clone()
+            data[name][:, 5::2] = tensor[:, 5::2].flip(2)
+    expected = judge_rollout(data, DT, [None])
+    assert expected["at_fault"][0, 7] and expected["ttc_violation"][0]
+    monkeypatch.setattr(judging, "TRACK_CELLS_PER_BATCH", ticks)
+    score = judging.episode_contacts
+
+    def bounded(scene, ego, road, **kwargs):
+        """Fail if scoring materializes more than one track timeline at once."""
+        assert road.valid.numel() <= ticks
+        return score(scene, ego, road, **kwargs)
+
+    monkeypatch.setattr(judging, "episode_contacts", bounded)
+    actual = judge_rollout(data, DT, [None])
+    for key in expected:
+        assert torch.equal(actual[key], expected[key]), key
+
+
+def test_stationary_ego_still_detects_contact_without_a_ttc_violation():
+    """A stopped ego can be hit by traffic, but has no qualifying projection."""
+    data = _rollout(agent_x=-8.0, agent_speed=12.0)
+    data["speed"].zero_()
+    data["pose"][..., 0] = 0
+    out = judge_rollout(data, DT, [None])
+    assert out["contact"].any()
+    assert not out["at_fault"].any() and not out["ttc_violation"].any()

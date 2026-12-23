@@ -60,9 +60,9 @@ jobs:
       - name: Read the pinned T4Scene revision and the Protobuf toolchain
         id: sdk
         run: |
-          rev=$(python3 -c 'import tomllib; print(next(p["source"]["git"].split("#")[1] for p in tomllib.load(open("uv.lock", "rb"))["package"] if p["name"] == "t4scene"))')
-          if [[ ! $rev =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::uv.lock pins no T4Scene commit (got '$rev')"
+          rev=$(python3 -c 'import tomllib; print("v" + next(p["version"] for p in tomllib.load(open("uv.lock", "rb"))["package"] if p["name"] == "t4scene"))')
+          if [[ ! $rev =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::uv.lock pins no T4Scene release (got '$rev')"
             exit 1
           fi
           protobuf=$(dpkg-query --show --showformat='${Package}=${Version}\n' libprotobuf-dev protobuf-compiler | sha256sum | cut -c 1-16)
@@ -81,7 +81,7 @@ jobs:
           git clone --filter=blob:none https://github.com/autowarefoundation/autoware_msgs.git "$RUNNER_TEMP/autoware_msgs"
           git -C "$RUNNER_TEMP/autoware_msgs" checkout --detach "$AUTOWARE_MSGS_REV"
           git clone --filter=blob:none https://github.com/tier4/T4Scene.git "$RUNNER_TEMP/T4Scene"
-          git -C "$RUNNER_TEMP/T4Scene" checkout --detach "$SDK_REV"
+          git -C "$RUNNER_TEMP/T4Scene" checkout --detach "refs/tags/$SDK_REV"
           source /opt/ros/jazzy/setup.bash
           MAKEFLAGS=-j2 colcon --log-base "$RUNNER_TEMP/ros-log" build \
             --base-paths "$RUNNER_TEMP/autoware_msgs" "$RUNNER_TEMP/T4Scene/t4scene" "$RUNNER_TEMP/T4Scene/ros2/t4scene_ros" "$RUNNER_TEMP/T4Scene/ros2/t4scene_generation" \

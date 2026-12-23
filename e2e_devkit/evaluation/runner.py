@@ -486,6 +486,15 @@ class EvaluationRunner:
             context = (
                 case.simulation_context.metadata() if case.simulation_context is not None else None
             )
+            # A partial drive is diagnostic evidence, not a completed simulation.
+            if case.status == "error" and case.simulation_context is not None:
+                case = replace(
+                    case,
+                    executed_scene=None,
+                    planning_outputs=None,
+                    control_outputs=None,
+                    planning_scenes=(),
+                )
             rows = self._episodes(case)
             if self.requirements:
                 rows = chain(rows, self._decisions(case))

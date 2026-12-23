@@ -6,7 +6,7 @@ import textwrap
 import pytest
 
 from e2e_devkit.cli import main as cli_main
-from e2e_devkit.drivers.contract import ModelDriver, StatelessDriver
+from e2e_devkit.drivers.contract import ModelDriver, SessionDriver
 from e2e_devkit.evaluation.latency import LatencyConfig, summarize_spans, time_driver
 
 
@@ -76,7 +76,7 @@ def test_a_planning_driver_is_timed_per_stage_after_warmup():
 def test_another_driver_is_timed_as_one_span():
     clock = Clock()
 
-    class Opaque(StatelessDriver):
+    class Opaque(SessionDriver):
         def drive_batch(self, scenes):
             clock.spend(7)
 
@@ -98,9 +98,9 @@ def test_the_command_writes_a_report(tmp_path, monkeypatch):
                 def __len__(self): return 10
                 def get_scene(self, index, *, fields): return index
                 def close(self): pass
-            from e2e_devkit.drivers.contract import StatelessDriver
-            class Opaque(StatelessDriver):
-                def __init__(self, *, device): self.device = device
+            from e2e_devkit.drivers.contract import SessionDriver
+            class Opaque(SessionDriver):
+                def __init__(self, *, device): super().__init__(); self.device = device
                 def drive_batch(self, scenes): time.sleep(0.001)
             """
         )
