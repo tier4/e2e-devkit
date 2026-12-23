@@ -2,6 +2,13 @@
 
 What users of the devkit will notice in each release, newest first.
 
+## Unreleased
+
+- `viz.render.chart` draws charts in the look of the rendered frames: small multiples of lines
+  (`render_line_panels`) and labelled rows of dots against reference lines (`render_dot_rows`).
+- Markers can be a `diamond` or a `triangle-right` and take an edge width. An unknown marker symbol
+  or dash raises instead of drawing a triangle or a dotted line.
+
 ## 0.4.0 - 2026-12-23
 
 The first public release.
