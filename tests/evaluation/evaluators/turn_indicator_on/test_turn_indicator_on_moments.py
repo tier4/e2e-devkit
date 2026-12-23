@@ -29,6 +29,9 @@ def test_a_lane_change_is_timed_to_its_last_exit_before_the_target():
 
 def test_a_lane_change_not_finished_by_the_last_row_has_no_done_row():
     assert lane_change_rows([1, 1, 0.6, 0.3], [0, 0, 0.4, 0.7]) == Moments(ref_row=2)
+    # Back in at row 3: without an end, the first exit counts.
+    start, target = [1, 1, 0.9, 1, 0.8, 0.5], [0, 0, 0.1, 0, 0.2, 0.5]
+    assert lane_change_rows(start, target) == Moments(ref_row=2)
 
 
 def test_no_lane_change_on_the_run_gives_no_reference_row():
@@ -48,6 +51,12 @@ def test_an_avoidance_is_done_before_the_far_end_of_its_plateau():
     across = [0.0, 0.0, 0.6, 1.2, 1.40, 1.45, 1.42, 1.50, 1.44, 1.0, 0.2]
     share = [1, 1, 0.6, 0.2, 0, 0, 0, 0, 0, 0.5, 1]
     assert avoidance_rows(share, across, LEFT) == Moments(ref_row=2, done_row=4)
+
+
+def test_an_avoidance_is_timed_to_its_last_exit_before_done():
+    share = [1, 0.9, 1, 1, 0.8, 0.5, 0.4]
+    across = [0.0, 0.1, 0.05, 0.1, 0.6, 1.4, 1.5]
+    assert avoidance_rows(share, across, LEFT) == Moments(ref_row=4, done_row=5)
 
 
 def test_an_avoidance_that_never_leaves_its_lane_or_never_was_in_it_is_timed_to_its_start():

@@ -262,10 +262,10 @@ def test_a_lane_change_without_one_side_keeps_its_verdict_and_says_why_it_has_no
 
 
 def test_the_turn_indicator_is_scored_on_the_rows_of_the_episode(tmp_path):
-    # Before its episode the recorded drive swings 2.5 m to the right, more than its avoidance goes
-    # to the left.
+    # Before its episode the recorded drive is 2.5 m further left: from there, its furthest shift
+    # is to the right.
     poses = ego_poses(lateral=swerve)
-    poses[:5, 1] -= 2.5
+    poses[:5, 1] += 2.5
     raw = scene(poses, map_data=ROUTE_ROAD, routes=route(11, 12))
     raw = replace(raw, ego=replace(raw.ego, turn_indicators=np.full(TICKS, 2)))
     tags = case_tags(raw, "object_avoidance", "normal", start_row=5, window_rows=60)

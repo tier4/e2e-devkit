@@ -152,7 +152,12 @@ def test_an_avoidance_takes_its_side_from_the_recorded_drive():
     assert _diag(_judge(run, "avoidance", recorded=recorded))["side"] == "right"
 
 
-def test_a_lane_change_after_the_avoidance_is_not_part_of_it():
+@pytest.mark.parametrize(
+    ("alone", "shifted", "y0", "shift"),
+    [((21, 22), (21, 12), 1.75, -3.5), ((11, 12), (11, 22), -1.75, 3.5)],
+    ids=["to_the_other_side", "to_the_same_side"],
+)
+def test_a_lane_change_after_the_avoidance_is_not_part_of_it(alone, shifted, y0, shift):
     # Out to the left at 1-4.5 s, then the route's own lane change after the seam at x = 30 m.
     t = np.arange(121) * DT
     out = 1.5 * (_smooth((t - 1.0) / 1.5) - _smooth((t - 3.0) / 1.5))
@@ -166,11 +171,21 @@ def test_a_lane_change_after_the_avoidance_is_not_part_of_it():
         )
         return _diag(_judge(run, "avoidance", lead_s=1.0))
 
-    alone = judged((21, 22), 1.75 + out)
-    followed = judged((21, 12), 1.75 + out - 3.5 * _smooth((t - 6.5) / 2.0))
-    assert alone["side"] == "left" and alone["timing"]["timing"] == 1.0
+    expected = judged(alone, y0 + out)
+    followed = judged(shifted, y0 + out + shift * _smooth((t - 6.5) / 2.0))
+    assert expected["side"] == "left" and expected["timing"]["timing"] == 1.0
     for key in ("side", "ref_row", "done_row", "timing"):
-        assert followed[key] == alone[key]
+        assert followed[key] == expected[key]
+
+
+def test_the_recorded_drive_counts_up_to_the_windows_end_not_the_runs():
+    t = np.arange(91) * DT
+    late = _poses(5.0 * t, -1.75 - 1.0 * _smooth((t - 6.5) / 1.5))  # out to the right at 6.5 s
+    run = _avoidance_run()
+    window = _diag(_judge(run, "avoidance", recorded=late, window_rows=60))
+    assert window["undecided"] == "no_recorded_move"
+    short = _diag(_judge(run.slice_time(0, 60), "avoidance", recorded=late))
+    assert (short["side"], short["rows"], short["executed_rows"]) == ("right", 60, 60)
 
 
 def test_an_avoidance_whose_recorded_drive_never_moves_out_has_no_side():
@@ -239,6 +254,7 @@ def test_masked_and_missing_indicators_are_unknown_not_off():
 
 
 def test_every_threshold_of_the_configuration_is_used():
+    t = np.arange(91) * DT
     change, avoidance, pull_out = (
         _lane_change_run(slice(20, 69)),
         _avoidance_run(),
@@ -260,6 +276,9 @@ def test_every_threshold_of_the_configuration_is_used():
     assert _diag(_judge(avoidance, "avoidance", move_start_m=0.5, **wide))["ref_s"] > start
     small = _diag(_judge(avoidance, "avoidance", min_shift_m=2.0))
     assert small["undecided"] == "no_recorded_move"
+    further = _poses(5.0 * t, -1.75 + 3.0 * (swerve(t) + 1.75))
+    small = _diag(_judge(avoidance, "avoidance", recorded=further, min_shift_m=2.0))
+    assert small["undecided"] == "no_move"
     assert moved(pull_out, "pull_out", "done_s", moved_m=0.4) < 0
     assert moved(pull_out, "pull_out", "ref_s", standstill_mps=1.5) > 0
     with pytest.raises(ValueError, match="settle_fraction"):
@@ -290,3 +309,7 @@ def test_aggregate_means_over_timed_episodes_and_counts_the_undecided():
     assert result["mean_timing_score"] == pytest.approx(mean)
     assert result["undecided"] == {"no_move": 1, "short_lead_in": 1}
     assert result["by_kind"]["lane_change"]["mean_timing_score"] == pytest.approx(mean)
+    pull_out = _judge(_pull_out_run(RIGHT), "pull_out")
+    by_kind = evaluator.aggregate([late, pull_out])["by_kind"]
+    assert by_kind["pull_out"]["mean_timing_score"] == 1.0
+    assert by_kind["lane_change"]["mean_timing_score"] == late.metrics["timing_score"]
