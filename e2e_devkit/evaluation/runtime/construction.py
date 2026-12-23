@@ -26,7 +26,7 @@ from e2e_devkit.evaluation.base.evaluator import Evaluator, EvaluatorRequirement
 from e2e_devkit.evaluation.runtime.inference_identity import inference_identity
 
 
-def factory(spec: Mapping[str, Any], **overrides: Any) -> Any:
+def resolve_factory(spec):
     """Resolve a configured callable before invoking it so lookup errors identify the factory."""
     path = require_text(spec.get("factory"), "factory")
     if ":" not in path:
@@ -37,6 +37,12 @@ def factory(spec: Mapping[str, Any], **overrides: Any) -> Any:
         raise ValueError(f"cannot resolve factory {path!r}: {error}") from error
     if not callable(target):
         raise TypeError(f"factory {path!r} must be callable")
+    return target
+
+
+def factory(spec: Mapping[str, Any], **overrides: Any) -> Any:
+    """Build a configured object with explicit runtime overrides."""
+    target = resolve_factory(spec)
     return target(**{**spec.get("kwargs", {}), **overrides})
 
 

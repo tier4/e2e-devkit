@@ -299,7 +299,7 @@ No Scene payload is copied when constructing another list.
 every span or on none.
 
 Set `input.data_list` in the closed-loop YAML. Keep Driver, perception mode,
-executor and judging settings in that YAML; a list whose spans name their
+tracking and judging settings in that YAML; a list whose spans name their
 perception mode takes no `simulator.perception_mode`. Explicit range lists already define
 episode bounds; omit `simulator.episode_s` and `input.center_stride`.
 

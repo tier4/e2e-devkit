@@ -2,6 +2,7 @@
 # A planning-only Driver rebuilds its inputs from public Scenes, over the rows of a data list.
 # The recording must carry consecutive LiDAR frames; the rollout reads the frames after the row's.
 # Every key the job accepts is shown; see docs/driver.md for each.
+recording: none  # facts saves replay metrics inputs. full also saves Scenes and planning decisions.
 input:
   data_list: list.json
   center_stride: null  # One row per N frames of each scene; null keeps every row of the list.
@@ -18,6 +19,7 @@ driver:
 # The sensors read are the ones the Driver's adapter declares (its `sensors` property); the job
 # reads the Driver's history plus the current row.
 simulator:
+  tracking: {name: placed}
   perception_mode: reproducer   # or replayer; omit when the range list names each span's mode
   replan_steps: 1               # A plan every tick.
   goal_reach_m: 5.0
@@ -27,8 +29,7 @@ simulator:
   # ends a row with its recording.
   rolling_start_mps: null  # Set a positive speed to hand over after recorded departure.
   max_steps_per_frame: 3
-# How the ego follows its plan: an executor name and its parameters (docs/driver.md lists them).
-executor: {name: placed, params: {}}
+
 # Each row is rolled out once under each perturbation; [{}] is one unperturbed rollout.
 perturbations:
   - {start_lateral_m: 0.0, steering_bias_rad: 0.0, observed_speed_lag_s: 0.0, observed_accel_lag_s: 0.0}

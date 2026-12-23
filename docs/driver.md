@@ -81,7 +81,7 @@ and the simulator's settings. A row of the list names the recording and its firs
 rank are batched by map (rows run together, and their Scenes share one map store, so a map is
 decoded once per batch), and every row is one episode of the simulator: each tick the rows that ask for a
 plan (every `simulator.replan_steps` ticks) give their Driver a live Scene, which the simulator adopts and
-the executor follows on the caller's device. Every Driver is called as `drive_batch(scenes, session_ids)`; a
+the tracking mode follows. Every Driver is called as `drive_batch(scenes, session_ids)`; a
 `SessionDriver` gets one session per rollout, opened before the first tick and closed with the run, also on failure.
 The Driver's plan, its first candidate on the Scene's tick grid (resampled from its own interval when that
 differs), is followed whatever its length, and its `turn_indicator` is what the ego commands (disabled when
@@ -107,7 +107,7 @@ Episodes may start at the first recording row. Until a complete history is
 available, the driver receives a fixed time grid with unavailable observations
 masked. Recorded objects and signals follow the selected recording frame;
 simulated ego history advances with each executed tick and restarts on a
-simulator reseed. An executor uses the initial measured state for its numerical
+simulator reseed. The vehicle model uses the initial measured state for its numerical
 startup.
 
 Declaring `annotations` in the driver's required Scene fields moves both the first
@@ -178,7 +178,7 @@ the observation can use it only at its recorded ego pose.
   after departure, set it to a positive speed in m/s. Devkit starts at the first row
   in the requested span where the recorded planar speed reaches that value and the
   Driver has any required tracked-object observation. The recorded history before
-  handover initializes the Driver and executor. The original end stays fixed.
+  handover initializes the Driver and vehicle model. The original end stays fixed.
   A span with no qualifying row or fewer than two rows remaining fails explicitly.
   Compare runs only at the same handover. The segment and trace retain `start_row`,
   `model_start_row` and `stop_row_exclusive`.
@@ -187,16 +187,16 @@ the observation can use it only at its recorded ego pose.
   the simulated speed never exceeds that threshold. Group and overall summaries
   report `n_departure_opportunities`, `n_did_not_depart` and `did_not_depart_rate`
   (null without opportunities). This diagnostic does not change the pass rules.
-- `executor` is `{name: placed | pure_pursuit | module:class, params}`
-  (default `placed`, see [ego executors](#ego-executors)). The engine passes the tick length and each row's vehicle (the
-  Scene's `EgoShape` values); `pure_pursuit` is a bicycle model at the rear axle and converts from base_link with
+- For direct playback set `simulator.tracking` to `{name: placed}` (default) or
+  `{name: pure_pursuit, params: {...}}`. To evaluate a controller instead, set both
+  `driver.controller` and `simulator.vehicle_model` and omit `tracking`.
+  See [controller and vehicle model](#controller-and-vehicle-model).
+  `pure_pursuit` is a bicycle model at the rear axle and converts from base_link with
   `base_link_to_rear_axle`. `pure_pursuit` steers to the plan pose `lookahead_s` ahead (default 1 s; `null` takes
   a speed-dependent distance), reaches the commanded curvature `steer_delay_s` late with a `steer_lag_s` lag, and
   covers the plan's next step through an acceleration lag `accel_lag_s` (`longitudinal: first_step`, the default)
   or under the reference stop fixer and PID controller (`longitudinal: pid`, reading the
-  speed `controller_speed_lag_s` late). The simulated ego's speed, steering angle and
-  yaw rate are those its executor reports. An executor
-  that reports none (`placed`, `pure_pursuit`) gets the kinematic steering
+  speed `controller_speed_lag_s` late). When no tire angle or yaw rate is reported, the simulator uses the kinematic steering
   angle, atan(wheel base x yaw rate / speed) of each tick at the speed it started with, within
   +-0.7 rad, the last angle held below 0.5 m/s, and the yaw rate of its pose change; an episode
   starts from the recorded speed and steering history.
@@ -206,6 +206,7 @@ the observation can use it only at its recorded ego pose.
   pose; the Driver reads its steering angle `steering_bias_rad` off and its speed and acceleration late, as the
   localization and the steering sensor of a car report them. A Driver that overwrites those inputs is not
   perturbed by them.
+- `recording` defaults to `none`. Choose `facts` or `full` to [rescore a saved batch](evaluation-runs.md#record-and-rescore-a-batched-closed-loop-job).
 - `pass_conditions` is `{default: {check: bool}, groups: {group: {check: bool}}}` (checks `collision`,
   `road_border`, `red_light_violation`, `strong_brake`, `goal_reach`, `snap`, all enforced unless
   switched off); a group without an entry uses `default`, and every row of a data list is in the group `driver`. A config
@@ -309,11 +310,9 @@ the observation can use it only at its recorded ego pose.
 - `--timing` adds up the wall time of each rollout stage (scoring and the route traces), synchronising the GPU
   around each stage, prints the table and writes it to `<output-dir>/timing_<rank>.json`.
 
-External executors are selected by the trusted Python class path in `executor.name`.
-Before rollout, the executor checks its native dependencies and returns a mapping of
-component names to revisions. The run includes the entire mapping as `executor.build`
-when computing the `source.components` fingerprint in `run.json`. An executor can report
-separate revisions for its controller and vehicle model.
+The job fingerprints the controller and simulator settings together with the vehicle
+factory's optional native `build()` revisions. Record the revisions of external parameter
+files in the application that supplies them.
 
 ## Closed-loop results
 
@@ -337,37 +336,48 @@ different things in each mode.
 Each row starts on its first recorded frame and ends at its goal (within `goal_reach_m` of the last
 replayed frame), after diverging (more than 50 m from the recorded path for 30 ticks), or after three
 times the recording's duration. The tick is the Scene's frame interval; the Driver is asked for a plan every tick unless
-`simulator.replan_steps` says otherwise, and the ego follows its plan through its executor.
+`simulator.replan_steps` says otherwise, and the ego follows its plan with the selected tracking mode.
 A stalled ego is unstuck, first by widening the frame search, then by teleporting it to the recording.
 Recorded agents are replayed from the recorded frame nearest the ego. This is the `reproducer`
 perception mode, after Autoware's perception reproducer.
 
-### Ego executors
+### Controller and vehicle model
 
-An executor moves the ego one tick along its latest plan and reports its pose and speed, and
-optionally its steering angle and yaw rate. It takes `[x, y, cos, sin, speed, acceleration, front wheel angle]`
-per point. [Plan publication](../e2e_devkit/data/README.md) keeps the selected candidate's
-provided motion targets, including explicit zero. Pose-only plans still use segment speeds,
-forward differences of speed and zero front wheel angle.
+Keep the planner and vehicle settings fixed to compare controllers. Each component uses
+a trusted `factory: module:callable` and optional `kwargs`. See the
+[Autoware setup and example](autoware-control.md#configure-batched-replay).
 
-- `placed` puts the ego on the plan at each tick.
-- `pure_pursuit` applies a kinematic bicycle model. The controllers in
-  `drivers.controllers` compute curvature and longitudinal commands in batches.
-  The executor applies delays, supplies feedback and integrates vehicle motion.
-  The PID reference runs three control cycles per replay step. Its speed smoothing
-  and stop rules approximate a deployed stack without loading native controllers.
-- A trusted `module:class` implements `sim.batched.executors.ExternalExecutor`.
-  Its static `build()` returns a mapping of build names to version strings.
-  The class receives `vehicle` (one row of five EgoShape values per ego) and the
-  entries in `params` as keyword arguments. It declares `concurrent` and implements
-  `prepare`, `execute` and `restart` like the built-ins. It receives at least two
-  history frames and returns `Executed`. An executor with a native control loop can
-  keep its substeps, bindings and vehicle-specific conversions in its own package.
+```mermaid
+flowchart LR
+  Driver -->|PlanningOutput| Queue[Plan delivery]
+  Queue -->|held ControlReference| Controller
+  Controller -->|ControlOutput| VehicleModel
+  VehicleModel -->|ego feedback on control clock| Controller
+  VehicleModel -->|state on replay clock| Simulator
+  Simulator -->|T4Scene on planning clock| Driver
+```
 
-For existing jobs using `longitudinal: autoware` on the bicycle model, set
-`longitudinal: pid`. For the native `autoware_control` executor, use the class path
-`evaluation.e2e_devkit.autoware_executor:AutowareControlExecutor` from Meta
-with the original parameter mapping.
+- [Controller](../e2e_devkit/drivers/controllers/contract.py) owns tracking state per session.
+  The same `control(scene, reference)` method runs in external simulation and in stepped replay.
+  `period_ns` sets the control period. A controller with no fixed period runs once per replay tick.
+  Compatible controllers can process all requests due together with `control_batch`.
+- [VehicleModel](../e2e_devkit/sim/batched/control.py) owns dynamics and receives the batch's
+  `vehicle` tensor on creation. `reset` initializes selected rows from measurements. `step` holds
+  one command per active row until a nanosecond boundary and returns measured state.
+  The replay clock starts at zero. Each Scene and ControlOutput retains its episode clock.
+- `simulator.planner_latency_s` delays plan delivery. Before the first plan arrives the plant
+  holds its measured initial targets. A teleport resets the affected controller and plant.
+- `simulator.control_mode: auto` allows a compatible pair to fuse control and dynamics.
+  The current Fleet path accepts published world plans on the replay grid, including
+  speed, acceleration and front wheel angle. It returns state once per replay tick.
+  `step` forces explicit commands and retains the planner's original sample grid.
+  Add `recording: full` to save the commands. Fused execution omits the command stream.
+
+For planner-only comparisons `placed` puts the ego directly on the plan. The tensor
+`pure_pursuit` preset combines the batched tracker and kinematic bicycle with optional PID.
+Neither direct mode requires ROS. To migrate old jobs, move built-in `executor` settings to
+`simulator.tracking`. For the former native executor split the controller and plant files as
+shown in the example and set the latency on the simulator.
 
 ### The `replayer` perception mode
 
@@ -551,7 +561,7 @@ lower-level model call and still returns plans directly, without lifecycle hooks
 | Caller | Session lifetime | Decisions |
 |---|---|---|
 | Open-loop | One sample | Plan once, score `output.planning` |
-| Batched replay | One episode per row | Plan when due, let the configured executor track it |
+| Batched replay | One episode per row | Plan when due, advance control and the plant between plans |
 | CARLA trajectory | One rollout attempt | Send the plan to ACS for tracking |
 | CARLA control | One rollout attempt | Use the plan and control flags on each ACS request |
 
@@ -573,9 +583,17 @@ Each named session owns its state and a fresh controller, if configured. One bat
 can mix requests across different sessions. Only the rows due for planning enter
 the model, together. A control-only tick uses the latest anchored reference and
 the current observation. Before the first plan it returns an empty decision.
-The controller gets history through the current row. A failed control batch
-closes every session whose controller was invoked, since native clocks can
-already have advanced. Open a new session to retry.
+The controller gets history through the current row.
+
+A controller can implement the optional static method
+`control_batch(controllers, scenes, references)` to process several due sessions
+in one call. Each entry is a distinct controller instance with its own clock.
+Return one ControlOutput per input in order, stamped at that Scene's current time.
+State belongs to the instance. Subsequent batches can move, add or drop rows.
+The Driver uses `control` for single decisions, mixed controller classes or
+implementations without batching. It never waits for another request to arrive.
+A failed group can have partially advanced native clocks, so reopen the affected
+sessions before retrying.
 
 To migrate a model, keep the planner and adapter and construct `ModelDriver`.
 Read `.planning` from Scene calls. For a custom driver previously based on

@@ -1,4 +1,4 @@
-"""PurePursuitExecutor against a reference implementation of the replay plant (`advance`, `AutowareLongitudinal`) on fixed inputs.
+"""PurePursuitTracking against a reference implementation of the replay plant (`advance`, `AutowareLongitudinal`) on fixed inputs.
 
 `pure_pursuit_golden.json` holds, per case, the pose `[x, y, cos, sin]`, speed and curvature of each of the first ticks of a drive that
 the reference `advance` produced: an ego at (10, -5) heading 0.4 rad at 4 m/s (or standing, for the Autoware controller) following, every tick,
@@ -14,8 +14,8 @@ import pytest
 import torch
 
 from e2e_devkit.geometry.transforms import pose_to_world
-from e2e_devkit.sim.batched.executors import ExecutorSpec, PurePursuitExecutor
-from tests.fixtures.closed_loop import step_executor
+from e2e_devkit.sim.batched.tracking import PurePursuitTracking
+from tests.fixtures.closed_loop import step_tracking
 
 GOLDEN = json.loads((Path(__file__).parent / "pure_pursuit_golden.json").read_text())
 DT = 0.1
@@ -31,7 +31,7 @@ def _local_plan(speed: float, curvature: float) -> torch.Tensor:
     )
 
 
-def _drive(executor: PurePursuitExecutor, speed: float, steps: int, offset: float = 0.0):
+def _drive(tracking: PurePursuitTracking, speed: float, steps: int, offset: float = 0.0):
     """The `[x, y, cos, sin, speed]` rows of `steps` ticks, from the reference case's start, given the vehicle's base_link offset."""
     heading = torch.tensor([math.cos(0.4), math.sin(0.4)], dtype=torch.float64)
     pose = torch.cat((torch.tensor([10.0, -5.0], dtype=torch.float64), heading))[None]
@@ -44,8 +44,8 @@ def _drive(executor: PurePursuitExecutor, speed: float, steps: int, offset: floa
     for k in range(steps):
         local = _local_plan(speed, 0.03 + 0.005 * k)
         world = pose_to_world(local[None], pose[:, None])
-        pose, new_speed = step_executor(
-            executor,
+        pose, new_speed = step_tracking(
+            tracking,
             pose,
             torch.tensor([speed], dtype=torch.float64),
             world,
@@ -82,8 +82,8 @@ def _drive(executor: PurePursuitExecutor, speed: float, steps: int, offset: floa
 )
 def test_the_plant_follows_the_reference_replay_on_fixed_inputs(case, speed, params) -> None:
     """Pose and speed of every tick match the reference `advance` to 1e-8 (the golden file's precision)."""
-    executor = PurePursuitExecutor(VEHICLE, **params)
-    got = _drive(executor, speed, len(GOLDEN[case]))
+    tracking = PurePursuitTracking(VEHICLE, **params)
+    got = _drive(tracking, speed, len(GOLDEN[case]))
     want = np.array(GOLDEN[case])[:, [0, 1, 2, 3, 4]]
     np.testing.assert_allclose(got, want, atol=1e-8)
 
@@ -101,11 +101,11 @@ def test_a_vehicle_whose_base_link_is_ahead_of_its_rear_axle_pivots_about_the_ax
     world = pose_to_world(torch.stack([_local_plan(4.0, 0.05)]), pose[:, None])
     history = torch.stack((pose[0] - torch.tensor([0.4, 0, 0, 0]), pose[0]))[None]
     speed, step = torch.tensor([4.0], dtype=torch.float64), torch.zeros(1, dtype=torch.long)
-    first, first_speed = step_executor(
-        PurePursuitExecutor(VEHICLE), pose, speed, world, step, history, DT
+    first, first_speed = step_tracking(
+        PurePursuitTracking(VEHICLE), pose, speed, world, step, history, DT
     )
-    second, second_speed = step_executor(
-        PurePursuitExecutor(shifted),
+    second, second_speed = step_tracking(
+        PurePursuitTracking(shifted),
         _ahead(pose, 1.0),
         speed,
         _ahead(world, 1.0),
@@ -117,24 +117,11 @@ def test_a_vehicle_whose_base_link_is_ahead_of_its_rear_axle_pivots_about_the_ax
     assert float(second_speed[0]) == pytest.approx(float(first_speed[0]))
 
 
-def test_executor_spec_gives_vehicle_models_their_vehicles() -> None:
-    """`ExecutorSpec` hands the batch's vehicles to the executors that have a vehicle model, and builds the others without."""
-    assert ExecutorSpec("pure_pursuit")(VEHICLE).vehicle.tolist() == VEHICLE.tolist()
-    assert ExecutorSpec("placed")(VEHICLE).half_window == 4
-
-
-def test_executor_spec_history_covers_what_the_simulator_and_executor_read() -> None:
-    """The simulator reads the previous pose; the placed executor reads `half_window` rows back."""
-    assert ExecutorSpec("pure_pursuit").history_frames == 2
-    assert ExecutorSpec("placed").history_frames == 4
-    assert ExecutorSpec("placed", {"half_window": 7}).history_frames == 7
-
-
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
 def test_pid_restarts_only_the_reassigned_vehicle(device):
     """A replacement starts at rest while the other row keeps its accumulated acceleration."""
     vehicle = VEHICLE.repeat(2, 1).to(device)
-    executor = PurePursuitExecutor(
+    tracking = PurePursuitTracking(
         vehicle, longitudinal="pid", controller_speed_lag_s=0.14, accel_lag_s=0.2, steer_delay_s=0.2
     )
     pose = vehicle.new_tensor([[0, 0, 1, 0]]).repeat(2, 1)
@@ -144,11 +131,11 @@ def test_pid_restarts_only_the_reassigned_vehicle(device):
     plan = _local_plan(4.0, 0.05).to(device).expand(2, -1, -1)
     for tick in range(5):
         if tick == 4:
-            executor.restart(torch.tensor([True, False], device=device), vehicle[:1])
+            tracking.restart(torch.tensor([True, False], device=device), vehicle[:1])
             speed[0] = 0
             history[0] = pose[0]
         world = pose_to_world(plan, pose[:, None])
-        pose, speed = step_executor(executor, pose, speed, world, step, history, DT)
+        pose, speed = step_tracking(tracking, pose, speed, world, step, history, DT)
         history = torch.stack([history[:, -1], pose], 1)
         if tick == 0:
             initial_speed = speed[0].clone()

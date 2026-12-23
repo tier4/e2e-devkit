@@ -8,6 +8,7 @@ from e2e_devkit.evaluation.base.episode_evaluator import EpisodeEvaluator
 from e2e_devkit.evaluation.base.evaluator import Evaluator
 
 BUILTINS = {
+    "batched_replay": ("batched_replay", "BatchedReplayEvaluator"),
     "simulation_health": ("simulation_health", "SimulationHealthEvaluator"),
     "road_user_contact": ("road_user_contact", "RoadUserContactEvaluator"),
     "arrival": ("behavior.arrival", "ArrivalEvaluator"),

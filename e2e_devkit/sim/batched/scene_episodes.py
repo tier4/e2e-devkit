@@ -160,7 +160,7 @@ def build_scene_episode(
     steering = _measured(ego.tire_steering_angles, steering_angle(speeds, yaw_rate, wheel_base))
     turns = _turn_codes(ego.turn_indicators, len(local))
     own = torch.arange(frames) + recorded_history
-    # The executor needs a numeric initial state. The driver sees a mask on these
+    # The tracker needs a numeric initial state. The driver sees a mask on these
     # unrecorded rows until realized ego history replaces them.
     rows = (own[:, None] + torch.arange(1 - history_frames, 1)[None]).clamp_min(0)
     history = torch.cat(

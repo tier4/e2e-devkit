@@ -16,6 +16,7 @@ has one document; the others link to it. For the exact command surface use
 | Traffic-light observations and lane interpretation | [Traffic lights](traffic-lights.md) |
 | Planners, adapters, Drivers, stored plans, closed-loop replay of data lists | [Drivers](driver.md) |
 | Interactive CARLA closed loop with an external scenario suite | [CARLA closed loop](carla.md) |
+| Controller and vehicle model configuration, external binding contract | [Autoware control](autoware-control.md) |
 | Scene open-loop evaluation, evaluator evidence, reports | [Scene open loop](scene-open-loop.md) |
 | Score saved predictions and executed drives, exchange format and metric inputs | [Evaluation runs](evaluation-runs.md) |
 | Example configurations | [Job and evaluator examples](examples/) |

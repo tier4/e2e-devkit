@@ -28,6 +28,7 @@ def test_a_pass_rule_names_only_known_checks() -> None:
     ("config", "message"),
     [
         ({"input": {}}, "needs a data_list"),
+        ({"recording": "debug"}, "recording"),
         ({"input": {"data_list": "l.json"}, "typo": 1}, "unknown job config"),
         ({"input": {"data_list": "l.json"}}, "takes a driver"),
         (

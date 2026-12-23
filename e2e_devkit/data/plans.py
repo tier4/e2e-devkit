@@ -460,7 +460,7 @@ def published_predictions(
         selected = PlanningOutput(
             0,
             interval,
-            # The placed executor thresholds metre-scale differences after interpolation.
+            # The placed tracker thresholds metre-scale differences after interpolation.
             # Preserve the original replay grid's float64 pose arithmetic.
             _selected([outputs[i].poses for i in rows], device, dtype=torch.float64),
             longitudinal_velocity_mps=_selected(

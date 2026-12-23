@@ -18,9 +18,8 @@ from e2e_devkit.common.timing import NO_TIMING, StageTimer
 from e2e_devkit.data.t4.stored import SensorRequest, StoredScene
 from e2e_devkit.data.window_id import plan_key
 from e2e_devkit.drivers.contract import SessionDriver
-from e2e_devkit.evaluation.closed_loop.rollout import roll_out_scenes
+from e2e_devkit.evaluation.closed_loop.rollout import ReplaySettings, roll_out_scenes
 from e2e_devkit.evaluation.contacts.collisions import ContactKind
-from e2e_devkit.sim.batched.executors import ExecutorSpec
 from e2e_devkit.sim.batched.scene_episodes import build_scene_episode
 from e2e_devkit.sim.batched.simulator import PERCEPTION
 from tests.fixtures.closed_loop import forward_driver
@@ -1031,7 +1030,7 @@ def test_the_window_holds_the_drivers_history_before_the_current_row_and_the_cur
         requirements = SimpleNamespace(history_frames=30)
 
     job = SceneInput.__new__(SceneInput)
-    job.driver, job.executor = Needs(), ExecutorSpec()
+    job.driver, job.replay = Needs(), ReplaySettings()
     assert job.history_frames == 31
 
 
@@ -1117,16 +1116,19 @@ def test_a_batch_whose_rollout_raises_fails_only_the_bad_row(tmp_path, monkeypat
     """
     from e2e_devkit.evaluation.closed_loop import job as closed_loop_job
     from e2e_devkit.evaluation.closed_loop import rollout
+    from e2e_devkit.evaluation.recording import EvaluationRunReader
+    from e2e_devkit.evaluation.runner import EvaluationRunner
     from tests.fixtures.closed_loop import closed_loop_listing
 
     listing = tmp_path / "list.json"
     closed_loop_listing(tmp_path, 5).write(listing)
     config = {
+        "recording": "facts",
         "input": {"data_list": str(listing)},
         "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
         "simulator": {"goal_reach_m": 0.5, "episode_s": 0.4},
     }
-    source = closed_loop_job.build_job(config, "cpu")[0]
+    source, rules = closed_loop_job.build_job(config, "cpu")
     rows = source.rows(0, 1)
     bad = rows[2]
     real = rollout.roll_out_scenes
@@ -1146,6 +1148,15 @@ def test_a_batch_whose_rollout_raises_fails_only_the_bad_row(tmp_path, monkeypat
     done = [job.entry.route_id for batch in batches for job in batch.jobs]
     assert sorted(done) == sorted(row.token for row in rows if row is not bad)
     assert sizes[0] == 5 and len(sizes) > 2
+
+    output = tmp_path / "results"
+    closed_loop_job.run_rank(source, rules, output, 0, 1)
+    report = EvaluationRunner(
+        {"health": {"type": "simulation_health"}, "replay": {"type": "batched_replay"}}
+    ).evaluate(EvaluationRunReader(output / "recording/run.json"))
+    assert report["summary"]["health"]["aggregate"]["error_codes"] == {"rollout": 1}
+    assert report["summary"]["replay"]["scored"] == 4
+    assert report["summary"]["replay"]["unavailable"] == 1
 
 
 def test_interval_uses_actual_range_grid_and_an_exclusive_stop(tmp_path):
@@ -1329,6 +1340,219 @@ def test_replay_never_silently_replaces_a_driver_controller_with_an_executor():
     driver = constant_velocity_driver(controller_factory=pure_pursuit_controller)
     with pytest.raises(ValueError, match="omit driver.controller"):
         roll_out_scenes(driver, [], CLOCK, torch.device("cpu"), history_frames=HISTORY)
+
+
+@pytest.mark.parametrize("ranks", [1, 2])
+def test_replay_recording_matches_live_segments(tmp_path, ranks):
+    """The optional run reproduces the report metrics across ranks."""
+    from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
+    from e2e_devkit.evaluation.recording import EvaluationRunReader
+    from e2e_devkit.evaluation.runner import EvaluationRunner
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing = tmp_path / "list.json"
+    closed_loop_listing(tmp_path, 3).write(listing)
+    config = {
+        "input": {"data_list": str(listing)},
+        "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
+        "simulator": {"replan_steps": 1, "goal_reach_m": 0.5, "episode_s": 0.4},
+        "recording": "facts",
+    }
+    output = tmp_path / "merged"
+    paths = [output] if ranks == 1 else [tmp_path / f"rank{i}" for i in range(ranks)]
+    for rank, path in enumerate(paths):
+        source, rules = build_job(config, "cpu")
+        run_rank(source, rules, path, rank, ranks)
+    merge_ranks(paths, output)
+    rows = [json.loads(line) for line in (output / "segments.jsonl").read_text().splitlines()]
+    reader = EvaluationRunReader(output / "recording/run.json")
+    runner = EvaluationRunner(
+        {"replay": {"type": "batched_replay"}, "health": {"type": "simulation_health"}}
+    )
+    results = list(runner.score(reader))
+    assert len(results) == len(rows) == 3
+    for result in results:
+        row = next(item for item in rows if item["route"] == result.case_id)
+        assert not result.errors
+        assert result.evaluators["health"].passed
+        assert result.evaluators["replay"].metrics["progress_m"] == row["progress_m"]
+        segment = result.evaluators["replay"].diagnostics["segment"]
+        assert json.dumps(segment) == json.dumps({key: row[key] for key in segment})
+
+    report = runner.evaluate(reader, tag_groups=["perception_mode"])
+    assert report["summary"]["replay"]["scored"] == 3
+    assert report["summary"]["health"]["aggregate"]["completed"] == 3
+    assert "perception_mode:reproducer" in report["groups"]
+    with pytest.raises(FileExistsError, match="fresh output"):
+        run_rank(source, rules, output, 0, 1)
+    assert len(list(reader)) == 3
+
+
+@pytest.mark.parametrize("ranks", [1, 2])
+def test_full_recording_keeps_actual_planner_inputs_and_execution(tmp_path, ranks):
+    """Replay simulated decisions and trajectories at different cadences through the public reader."""
+    from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
+    from e2e_devkit.evaluation.recording import EvaluationRunReader
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing = tmp_path / "list.json"
+    closed_loop_listing(tmp_path, 2).write(listing)
+    config = {
+        "input": {"data_list": str(listing)},
+        "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
+        "simulator": {"replan_steps": 2, "goal_reach_m": 0.1, "episode_s": 0.6},
+        "recording": "full",
+    }
+    output = tmp_path / "job"
+    paths = [output] if ranks == 1 else [tmp_path / f"rank{i}" for i in range(ranks)]
+    for rank, path in enumerate(paths):
+        source, rules = build_job(config, "cpu")
+        run_rank(source, rules, path, rank, ranks)
+    merge_ranks(paths, output)
+    cases = list(EvaluationRunReader(output / "recording/run.json"))
+    assert len(cases) == 2
+    for case in cases:
+        assert case.status == "completed"
+        assert not case.errors
+        assert case.control_outputs is None
+        assert case.reference_scene is not None
+        execution = case.executed_scene
+        assert execution.scene_metadata.scene_id == case.planning_outputs.meta.scene_id
+        facts = case.simulation_context.facts
+        ticks = int(facts["ticks"])
+        assert len(execution.timestamps_ns) == ticks
+        assert ticks > 2
+        np.testing.assert_array_equal(
+            execution.timestamps_ns[::2],
+            [plan.timestamp_ns for plan in case.planning_outputs.outputs],
+        )
+        np.testing.assert_array_equal(execution.annotations.timestamps_ns, execution.timestamps_ns)
+        assert np.all(np.diff(execution.timestamps_ns) == round(facts["dt_s"] * 1e9))
+        assert len(case.planning_scenes) == len(case.planning_outputs.outputs) < ticks
+        errors = {}
+        snapshots = case.observations(errors)
+        assert not errors
+        for plan in case.planning_outputs.outputs:
+            scene = snapshots[plan.timestamp_ns]
+            assert plan.timestamp_ns == scene.timestamps_ns[-1]
+            assert plan.timestamp_ns in execution.timestamps_ns
+        np.testing.assert_allclose(
+            execution.ego.longitudinal_speeds, facts["speed"][:ticks], atol=1e-5
+        )
+
+
+class TestPlant:
+    """A command-driven plant with a predictable acceleration measurement."""
+
+    __test__ = False
+
+    def __init__(self, vehicle):
+        self.state = np.zeros((len(vehicle), 7))
+        self.times = np.zeros(len(vehicle), dtype=np.int64)
+
+    def reset(self, rows, states, time_ns):
+        self.state[rows, :6] = states
+        self.times[rows] = time_ns
+
+    def step(self, rows, commands, until_ns):
+        delta = (until_ns - self.times[rows]) / 1e9
+        assert np.all(delta >= 0)
+        self.state[rows, 0] += delta * self.state[rows, 3]
+        self.state[rows, 5] = [c.acceleration_mps2 if c else 0 for c in commands]
+        self.times[rows] = until_ns
+        return self.state[rows]
+
+
+class TestController:
+    """Increment acceleration using fresh feedback and track the age of the held plan."""
+
+    __test__ = False
+    name = "test"
+    period_ns = 30_000_000
+    from t4scene.requirements import SceneRequirements
+
+    requirements = SceneRequirements(fields={"ego"})
+
+    def __init__(self, device):
+        self.device = device
+
+    def control(self, scene, reference):
+        from t4scene import ControlOutput
+
+        now = int(scene.timestamps_ns[scene.current_index])
+        ego = scene.ego.at(scene.current_index)
+        assert ego.tire_steering_timestamp_ns == ego.odometry_timestamp_ns == now
+        return ControlOutput(
+            now,
+            0.0,
+            (now - reference.plan.timestamp_ns) / 1e9,
+            acceleration_mps2=ego.longitudinal_acceleration + 1,
+        )
+
+
+def test_controller_clock_and_command_recording(tmp_path):
+    """Control reuses the latest delivered plan across incommensurate observation boundaries."""
+    from e2e_devkit.evaluation.closed_loop.job import build_job, run_rank
+    from e2e_devkit.evaluation.recording import EvaluationRunReader
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing = tmp_path / "list.json"
+    closed_loop_listing(tmp_path, 2).write(listing)
+    config = {
+        "input": {"data_list": str(listing)},
+        "driver": {
+            "factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver",
+            "controller": {"factory": f"{__name__}:TestController"},
+        },
+        "simulator": {
+            "episode_s": 0.6,
+            "goal_reach_m": 0.1,
+            "replan_steps": 2,
+            "planner_latency_s": 0.05,
+        },
+        "recording": "full",
+    }
+    with pytest.raises(ValueError, match="vehicle_model"):
+        build_job(config, "cpu")
+    sim = config["simulator"]
+    sim["vehicle_model"] = {"factory": f"{__name__}:TestPlant"}
+    source, rules = build_job(config, "cpu")
+    path = tmp_path / "job"
+    run_rank(source, rules, path, 0, 1)
+    cases = list(EvaluationRunReader(path / "recording/run.json"))
+    assert len(cases) == 2
+    for case in cases:
+        assert not case.simulation_context.error_code, case.simulation_context.error_message
+        commands = case.control_outputs.outputs
+        origin = case.planning_outputs.outputs[0].timestamp_ns
+        assert [o.timestamp_ns - origin for o in commands[:9]] == list(
+            range(60_000_000, 301_000_000, 30_000_000)
+        )
+        assert [o.velocity_mps for o in commands[:9]] == pytest.approx(
+            [0.06, 0.09, 0.12, 0.15, 0.18, 0.21, 0.24, 0.07, 0.1]
+        )
+        assert [o.acceleration_mps2 for o in commands[:9]] == pytest.approx(range(1, 10))
+
+
+@pytest.mark.parametrize("latency", [float("nan"), float("inf"), -0.01, 1e10])
+def test_reject_invalid_latency_before_loading_scenes(latency):
+    from e2e_devkit.evaluation.closed_loop.job import build_job
+
+    with pytest.raises(ValueError, match="planner_latency_s|int64 nanoseconds"):
+        build_job(
+            {
+                "input": {"data_list": "unused"},
+                "driver": {
+                    "factory": "unused",
+                    "controller": {"factory": f"{__name__}:TestController"},
+                },
+                "simulator": {
+                    "vehicle_model": {"factory": f"{__name__}:TestPlant"},
+                    "planner_latency_s": latency,
+                },
+            },
+            "cpu",
+        )
 
 
 def test_rolling_start_needs_motion_and_observations_on_the_same_row(tmp_path, monkeypatch):
