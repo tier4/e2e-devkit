@@ -1,4 +1,4 @@
-"""The optional Autoware simple planning simulator plant and native Fleet optimization."""
+"""The optional Autoware vehicle model and native Fleet optimization."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import torch
 from t4scene import ControlOutput
 
 from e2e_devkit.common.parallel import usable_cpus
-from e2e_devkit.common.validation import require_float
+from e2e_devkit.common.validation import require_float, require_text
 from e2e_devkit.drivers.controllers.contract import Controller
 from e2e_devkit.drivers.controllers.fleet_controller import FleetController
 from e2e_devkit.drivers.controllers.native_fleet import (
@@ -25,11 +25,14 @@ class AutowareVehicleModel:
 
     @staticmethod
     def build() -> dict[str, str]:
-        """Validate the optional binding and identify the compiled simulator."""
+        """Return the vehicle model source and the two compiled revisions."""
         native = binding()
         return {
-            "autoware_universe": native.universe_commit,
-            "controller": native.controller_commit,
+            "vehicle_model_source": require_text(
+                native.vehicle_model_source, "vehicle_model_source"
+            ),
+            "vehicle_model": require_text(native.vehicle_model_commit, "vehicle_model_commit"),
+            "controller": require_text(native.controller_commit, "controller_commit"),
         }
 
     def __init__(

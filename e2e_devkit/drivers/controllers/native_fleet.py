@@ -8,7 +8,7 @@ import yaml
 from e2e_devkit.common.extras import require_extra
 from e2e_devkit.geometry.angles import cos_sin_to_yaw
 
-AUTOWARE_CONTROL_INTERFACE_VERSION = 5
+AUTOWARE_CONTROL_INTERFACE_VERSION = 6
 """The version of the `autoware_control` binding's interface this module is written for (`docs/autoware-control.md`); a binding must report this one as `interface_version`."""
 
 

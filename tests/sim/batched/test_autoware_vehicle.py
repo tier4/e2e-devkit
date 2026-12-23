@@ -59,7 +59,9 @@ def binding(monkeypatch):
     """A fake `autoware_control` module in `sys.modules`."""
     FakeFleet.instances = []
     module = types.ModuleType("autoware_control")
-    module.Fleet, module.universe_commit = FakeFleet, "abc123"
+    module.Fleet = FakeFleet
+    module.vehicle_model_source = "example/vehicle-models"
+    module.vehicle_model_commit = "abc123"
     module.controller_commit = "controller"
     module.interface_version = AUTOWARE_CONTROL_INTERFACE_VERSION
     monkeypatch.setitem(sys.modules, "autoware_control", module)
@@ -231,11 +233,21 @@ def test_a_binding_with_another_or_no_interface_version_is_refused(binding, para
         _pair(params_dir)
 
 
-def test_tracking_build_records_the_commit_for_the_binding(binding):
+def test_build_records_the_vehicle_source_and_both_revisions(binding):
     assert AutowareVehicleModel.build() == {
-        "autoware_universe": "abc123",
+        "vehicle_model_source": "example/vehicle-models",
+        "vehicle_model": "abc123",
         "controller": "controller",
     }
+
+
+@pytest.mark.parametrize(
+    "field", ["vehicle_model_source", "vehicle_model_commit", "controller_commit"]
+)
+def test_build_rejects_an_unidentified_source(binding, field):
+    setattr(binding, field, "")
+    with pytest.raises(ValueError, match=field):
+        AutowareVehicleModel.build()
 
 
 def test_a_missing_binding_stops_before_anything_is_read(monkeypatch, params_dir):

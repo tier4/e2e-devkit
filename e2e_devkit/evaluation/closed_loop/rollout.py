@@ -271,6 +271,7 @@ class SceneInput:
             **({"recording": self.recording} if self.recording != "none" else {}),
             "mining": None if self.mining is None else asdict(self.mining),
             "components": fingerprint(require_mapping(self.scope, "scope")),
+            **({"build": self.scope["build"]} if self.scope.get("build") else {}),
         }
         if self.mining is not None and self.mining.label is not None:
             self.label_steps(self.mining.label)

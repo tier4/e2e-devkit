@@ -1446,6 +1446,14 @@ class TestPlant:
 
     __test__ = False
 
+    @staticmethod
+    def build():
+        return {
+            "vehicle_model_source": "example/plant",
+            "vehicle_model": "abc",
+            "controller": "def",
+        }
+
     def __init__(self, vehicle):
         self.state = np.zeros((len(vehicle), 7))
         self.times = np.zeros(len(vehicle), dtype=np.int64)
@@ -1492,7 +1500,7 @@ class TestController:
 
 def test_controller_clock_and_command_recording(tmp_path):
     """Control reuses the latest delivered plan across incommensurate observation boundaries."""
-    from e2e_devkit.evaluation.closed_loop.job import build_job, run_rank
+    from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
     from e2e_devkit.evaluation.recording import EvaluationRunReader
     from tests.fixtures.closed_loop import closed_loop_listing
 
@@ -1519,6 +1527,9 @@ def test_controller_clock_and_command_recording(tmp_path):
     source, rules = build_job(config, "cpu")
     path = tmp_path / "job"
     run_rank(source, rules, path, 0, 1)
+    report = tmp_path / "report"
+    merge_ranks([path], report)
+    assert json.loads((report / "run.json").read_text())["source"]["build"] == TestPlant.build()
     cases = list(EvaluationRunReader(path / "recording/run.json"))
     assert len(cases) == 2
     for case in cases:

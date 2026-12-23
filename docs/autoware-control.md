@@ -105,15 +105,21 @@ therefore sees newly published zero-latency plans.
 
 ## The `autoware_control` binding
 
-Replay preflight loads the module and records its build. It exposes:
+Replay checks the binding before opening the dataset. The merged `run.json` records
+the compiled components under `source.build`. These values also contribute to the
+run fingerprint, so ranks built from different sources cannot be merged.
 
-- `controller_commit` and `universe_commit`, the controller and plant source revisions.
-- `interface_version: int`, required. It must equal `AUTOWARE_CONTROL_INTERFACE_VERSION`
-  (`e2e_devkit.drivers.controllers.native_fleet`, now 5). A binding without it, or with another version,
-  is refused during preflight. Both are raised together whenever any of `Fleet`'s
-  arguments, array layouts, units or meanings below changes: a stale build can keep the shapes and
-  change what they mean, which the per-tick shape check of `advance`'s result cannot see. The
-  project that builds the binding asserts in its tests that the two are equal.
+| Binding attribute | Field in `source.build` | Meaning |
+| --- | --- | --- |
+| `vehicle_model_source` | `vehicle_model_source` | Repository identifier for the vehicle model |
+| `vehicle_model_commit` | `vehicle_model` | Revision of that repository |
+| `controller_commit` | `controller` | Controller revision |
+
+The module also exports the following API.
+
+- `interface_version: int` must equal `AUTOWARE_CONTROL_INTERFACE_VERSION` (6).
+  Rebuild the extension if preflight reports a mismatch. Bump both versions
+  together when changing metadata, signatures, array layouts, units or semantics.
 - `Fleet(controller_params: list[str], plant_params: list[str], size: int, workers: int)`: `size`
   independent controller-and-vehicle pairs (the batch rows); the lists hold paths of parameter
   files, the controllers' and the vehicle model's; `workers` threads step the rows.
