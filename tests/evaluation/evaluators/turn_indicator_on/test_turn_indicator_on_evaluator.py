@@ -268,6 +268,30 @@ def test_a_run_that_cannot_show_its_move_says_why():
     assert "no stop to pull out from" in _diag(moving)["undecided_reason"]
 
 
+def test_a_pull_out_is_kept_with_the_right_indicator():
+    assert _judge(_pull_out_run(RIGHT), "pull_out").metrics["keeping_score"] == 1.0
+
+
+def test_only_an_avoidance_out_of_its_lane_may_signal_the_other_side():
+    def with_right(run, rows):
+        indicator = np.array(run.ego.turn_indicators)
+        indicator[rows] = RIGHT
+        return replace(run, ego=replace(run.ego, turn_indicators=indicator))
+
+    # Out of the start lane since about 5.3 s, done at about 6.5 s.
+    changed = with_right(_lane_change_run(slice(20, 69)), slice(58, 61))
+    assert _judge(changed, "lane_change", side="left").metrics["keeping_score"] == 0.0
+    # Still in its lane, which it leaves at about 3.7 s.
+    inside = with_right(_avoidance_run(), slice(20, 23))
+    assert _judge(inside, "avoidance").metrics["keeping_score"] == 0.0
+
+
+def test_aggregate_without_a_score_has_no_mean():
+    none = _judge(_keeps_its_lane(), "lane_change", side="left")
+    result = TurnIndicatorOnEvaluator(device="cpu").aggregate([none])
+    assert result["num_keeping"] == 0 and result["mean_keeping_score"] is None
+
+
 def test_a_lane_change_not_done_on_the_rows_judged_has_no_keeping():
     result = _judge(_lane_change_run(slice(20, 50)), "lane_change", side="left", window_rows=58)
     keeping = _diag(result)["keeping"]
