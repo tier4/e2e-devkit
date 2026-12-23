@@ -240,7 +240,7 @@ def test_tracking_build_records_the_commit_for_the_binding(binding):
 
 def test_a_missing_binding_stops_before_anything_is_read(monkeypatch, params_dir):
     monkeypatch.setitem(sys.modules, "autoware_control", None)  # an import of it fails
-    with pytest.raises(RuntimeError, match="autoware_control_python"):
+    with pytest.raises(RuntimeError, match="external autoware_control binding"):
         AutowareVehicleModel.build()
-    with pytest.raises(RuntimeError, match="autoware_control_python"):
+    with pytest.raises(RuntimeError, match="external autoware_control binding"):
         _pair(params_dir)
