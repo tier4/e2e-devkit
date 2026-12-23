@@ -27,6 +27,7 @@ from e2e_devkit.geometry.boxes import ego_shape_row
 from e2e_devkit.geometry.transforms import pose_to_local, pose_to_world, to_world
 from e2e_devkit.viz.render import style
 from e2e_devkit.viz.render.camera import camera_panel
+from e2e_devkit.viz.render.grid import Cell, grid
 from e2e_devkit.viz.render.layers import (
     SIM_LAYERS,
     EventMarkerLayer,
@@ -303,13 +304,6 @@ def prediction_bev(
     return _image(render_image(payload, layers))
 
 
-def _pad(image: Image.Image, width: int, height: int) -> Image.Image:
-    """The image at the top left of a black `width` by `height` cell."""
-    cell = Image.new("RGB", (width, height))
-    cell.paste(image, (0, 0))
-    return cell
-
-
 def front_frame(
     scene: T4Scene,
     predictions: Mapping[str, PlanningOutput | None],
@@ -368,4 +362,6 @@ def front_frame(
             panel(plan, f"{label}   (no plan)" if plan is None else captions.get(label, label))
             for label, plan in poses.items()
         ]
-    return np.hstack([bev, *panels])
+    pictures = [bev, *panels]
+    cells = [[Cell(image=picture) for picture in pictures]]
+    return np.asarray(grid(cells, [picture.shape[1] for picture in pictures], [height]))

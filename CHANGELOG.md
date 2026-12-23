@@ -2,6 +2,12 @@
 
 What users of the devkit will notice in each release, newest first.
 
+## Unreleased
+
+- `viz.render.grid` lays pictures out in rows of cells, with text lines, labels, outlines, frames
+  around blocks of cells, and header and footer lines. `grid_video` writes the same layout of video
+  clips as an mp4.
+
 ## 0.4.0 - 2026-12-23
 
 The first public release.
