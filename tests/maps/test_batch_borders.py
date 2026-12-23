@@ -7,7 +7,7 @@ import math
 import pytest
 import torch
 
-from e2e_devkit.evaluation.closed_loop.segments import NEAR_MISS_M
+from e2e_devkit.evaluation.evaluators.batched_replay.segments import NEAR_MISS_M
 from e2e_devkit.geometry.boxes import ego_box_reach
 from e2e_devkit.geometry.segments import same_level
 from e2e_devkit.maps.batch_borders import (

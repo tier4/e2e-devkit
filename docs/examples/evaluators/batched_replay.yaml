@@ -1,0 +1,5 @@
+# Use with recording/run.json from evaluate-closed-loop with recording set to facts or full.
+evaluators:
+  replay:
+    type: batched_replay
+    clearance_digests: false  # Enable for custom pooling of per-step percentiles.

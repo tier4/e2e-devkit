@@ -41,7 +41,7 @@ dependencies = [
     "pyarrow>=17",
     "shapely>=2.0",
     # Stable T4Scene API and wire contract.
-    "t4scene[maps,tensor] @ git+https://github.com/tier4/T4Scene.git@v1.1.0",
+    "t4scene[maps,tensor]==1.1.0",
     "zstandard>=0.21",
     "torch>=2.1",
     # PyTorch uses filelock. Keep the security floor in the wheel metadata.

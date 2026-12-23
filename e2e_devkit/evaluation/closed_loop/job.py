@@ -14,6 +14,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import yaml
@@ -34,7 +35,12 @@ from e2e_devkit.common.launch import (
     write_rank_record,
 )
 from e2e_devkit.common.timing import NO_TIMING, StageTimer
-from e2e_devkit.common.validation import require_int, require_mapping, require_rank
+from e2e_devkit.common.validation import (
+    require_choice,
+    require_int,
+    require_mapping,
+    require_rank,
+)
 from e2e_devkit.data.t4.datalists import (
     AnchorDataList,
     RangeDataList,
@@ -42,17 +48,24 @@ from e2e_devkit.data.t4.datalists import (
     select_data_list,
 )
 from e2e_devkit.data.t4.writer import SceneDatasetWriter, written_dataset
+from e2e_devkit.evaluation.base.episode_evaluator import EpisodeEvaluatorInput, SimulationContext
 from e2e_devkit.evaluation.closed_loop.label_repair import MINED_SCENES, mined_profile
 from e2e_devkit.evaluation.closed_loop.mining import MiningRules, mpd
 from e2e_devkit.evaluation.closed_loop.summary import (
     PASS_CHECKS,
-    closed_loop_rows,
     groups_manifest,
     passes,
     summarize,
     validate_clearance_digests,
 )
 from e2e_devkit.evaluation.closed_loop.traces import write_traces
+from e2e_devkit.evaluation.evaluators.batched_replay import ReplayFacts
+from e2e_devkit.evaluation.recording import (
+    EvaluationCase,
+    EvaluationRunReader,
+    EvaluationRunWriter,
+)
+from e2e_devkit.evaluation.runner import EvaluationRunner
 from e2e_devkit.evaluation.runtime.construction import build_driver
 from e2e_devkit.evaluation.runtime.inference_identity import inference_identity
 from e2e_devkit.sim.batched.executors import ExecutorSpec, executor_build
@@ -67,6 +80,8 @@ from .rollout import ClosedLoopInput, Perturbation, SceneInput
 logger = logging.getLogger(__name__)
 
 
+REPLAY_METRICS = {"replay": {"type": "batched_replay", "clearance_digests": True}}
+
 INPUT_KEYS = frozenset({"data_list", "center_stride", "max_rows", "batch_size"})
 
 
@@ -78,6 +93,7 @@ CONFIG_KEYS = frozenset(
         "executor",
         "perturbations",
         "pass_conditions",
+        "recording",
         "mining",
     }
 )
@@ -144,6 +160,50 @@ def rollout_dir(job: Any) -> Path:
 # ---- the job ---------------------------------------------------------------------------------
 
 
+def closed_loop_rows(jobs, results, dt, *, runner=None, recording=None, cases=None):
+    """Score a live batch and return each job's segment row and clearance digest sidecar.
+
+    Rows follow the closed-loop report's key order. The sidecars cover object and road-border
+    clearances. When recording is enabled, write the same simulation facts used for scoring.
+    """
+    runner = runner or EvaluationRunner(REPLAY_METRICS, scoring_batch_size=len(jobs))
+    inputs = [
+        EpisodeEvaluatorInput(
+            simulation_context=SimulationContext(simulator="batched_replay", facts=facts),
+            status="completed",
+        )
+        for facts in ReplayFacts.rows(results, dt, [job.entry.perception_mode for job in jobs])
+    ]
+    scores = runner.score_batch(
+        ((job.entry.route_id, ("replay",), item) for job, item in zip(jobs, inputs, strict=True)),
+        fail_fast=True,
+    )
+    rows, sidecars = [], []
+    for job, score, item in zip(jobs, scores, inputs, strict=True):
+        entry = job.entry
+        evidence = score.evaluators["replay"].diagnostics
+        rows.append(
+            {
+                "route": entry.route_id,
+                **entry.extra,
+                "perception_mode": entry.perception_mode,
+                **evidence["segment"],
+            }
+        )
+        sidecars.append({"route": entry.route_id, **evidence["digest"]})
+        if recording is not None:
+            case = EvaluationCase(case_id=score.case_id) if cases is None else cases[score.case_id]
+            recording.append(
+                replace(
+                    case,
+                    status=item.status,
+                    tags=(f"perception_mode:{entry.perception_mode}",),
+                    simulation_context=item.simulation_context,
+                )
+            )
+    return rows, sidecars
+
+
 def run_rank(
     source: ClosedLoopInput,
     rules: PassRules,
@@ -165,6 +225,11 @@ def run_rank(
         "pass_rules": {"default": rules.default, "groups": rules.groups},
     }
     run = fingerprint(scope | {"world_size": world_size})
+    destination = output_dir / "recording"
+    if destination.exists():
+        raise FileExistsError(
+            f"{output_dir} contains a recording. Choose a fresh output directory."
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / f"rank_{rank}.json").unlink(missing_ok=True)
     _remove_tree(output_dir / "rollouts")
@@ -182,6 +247,8 @@ def run_rank(
     )
     if source.mining is not None and source.mining.label is not None:
         writer.path.mkdir(parents=True)
+    runner = EvaluationRunner(REPLAY_METRICS, scoring_batch_size=max(1, len(assigned)))
+    recording = EvaluationRunWriter(destination) if source.scope.get("recording") else None
     for batch in source.batches(rank, world_size, failures, timer):
         if source.mining is not None:
             for job, record in zip(batch.jobs, batch.mined, strict=True):
@@ -190,7 +257,14 @@ def run_rank(
                 for scene in batch.scenes:
                     writer.write(scene, name=f"{rank}_{len(writer.samples):06d}")
         with timer.stage("score"):
-            rows, sidecars = closed_loop_rows(batch.jobs, batch.results, batch.dt)
+            rows, sidecars = closed_loop_rows(
+                batch.jobs,
+                batch.results,
+                batch.dt,
+                runner=runner,
+                recording=recording,
+                cases=batch.cases,
+            )
         write_traces(
             batch.jobs,
             batch.results,
@@ -205,6 +279,18 @@ def run_rank(
             order = position[(job.key, job.entry.route_id)]
             digest = json.dumps(sidecar, default=float) if len(sidecar) > 1 else None
             lines.append((order, json.dumps(row, default=float), digest))
+    if recording is not None:
+        for route, message in failures:
+            recording.append(
+                EvaluationCase(
+                    case_id=route,
+                    status="error",
+                    simulation_context=SimulationContext(
+                        simulator="batched_replay", error_code="rollout", error_message=message
+                    ),
+                )
+            )
+        recording.finish()
     lines.sort(key=lambda line: line[0])
     write_text_atomic(
         output_dir / f"segments_{rank}.jsonl", "".join(f"{row}\n" for _, row, _ in lines)
@@ -328,6 +414,13 @@ def merge_ranks(rank_dirs: Sequence[Path], output_dir: Path) -> dict:
         profile, samples = _mined_samples(rank_dirs, mined)
     scope = records[0]["scope"]
     output_dir.mkdir(parents=True, exist_ok=True)
+    if not any(in_place):
+        if (output_dir / "recording").exists():
+            raise FileExistsError(
+                f"{output_dir} contains a recording. Choose a fresh output directory."
+            )
+        if scope["source"].get("recording"):
+            _merge_recordings(rank_dirs, output_dir, records)
     if any(in_place):
         for name in ("segments_0.jsonl", "tdigests_0.jsonl", "failures_0.csv"):
             (output_dir / name).unlink()
@@ -371,6 +464,29 @@ def _remove_tree(path: Path) -> None:
     """Remove the directory `path` if it exists (`rmtree` refuses a symlink there)."""
     if path.exists():
         shutil.rmtree(path)
+
+
+def _merge_recordings(rank_dirs, output_dir, records):
+    """Collect per-rank replay evidence through the portable recording API."""
+    with TemporaryDirectory(dir=output_dir) as staging:
+        writer = EvaluationRunWriter(Path(staging) / "recording")
+        for directory, record in zip(rank_dirs, records, strict=True):
+            reader = EvaluationRunReader(directory / "recording/run.json")
+            expected = {route for _, route in record["routes"]}
+            failed = set(record["failed"])
+            for case in reader:
+                if case.case_id not in expected or (case.status == "error") != (
+                    case.case_id in failed
+                ):
+                    raise ValueError(
+                        "recording differs from the rank's assigned routes or failures"
+                    )
+                expected.remove(case.case_id)
+                writer.append(case)
+            if expected:
+                raise ValueError("recording does not cover its assigned routes")
+        writer.finish()
+        writer.root.rename(output_dir / "recording")
 
 
 def _publish_traces(sources: Sequence[Path], output_dir: Path) -> None:
@@ -509,6 +625,9 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
     config = require_mapping(config, "the job config")
     if set(config) - CONFIG_KEYS:
         raise ValueError(f"unknown job config keys {sorted(set(config) - CONFIG_KEYS)}")
+    recording = require_choice(
+        config.get("recording", "none"), "recording", ("none", "facts", "full")
+    )
     spec = require_mapping(config.get("input"), "input")
     if set(spec) - INPUT_KEYS:
         raise ValueError(f"unknown input keys {sorted(set(spec) - INPUT_KEYS)}")
@@ -565,6 +684,7 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
                 spec.get("batch_size", SceneInput.batch_size), "batch_size", minimum=1
             ),
             scope=scope,
+            recording=recording,
             mining=MiningRules.read(config["mining"]) if "mining" in config else None,
         ),
         rules,

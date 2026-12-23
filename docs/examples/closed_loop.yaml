@@ -2,6 +2,7 @@
 # A planning-only Driver rebuilds its inputs from public Scenes, over the rows of a data list.
 # The recording must carry consecutive LiDAR frames; the rollout reads the frames after the row's.
 # Every key the job accepts is shown; see docs/driver.md for each.
+recording: none  # facts saves replay metrics inputs. full also saves Scenes and planning decisions.
 input:
   data_list: list.json
   center_stride: null  # One row per N frames of each scene; null keeps every row of the list.

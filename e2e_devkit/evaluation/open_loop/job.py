@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import asdict, fields, replace
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import torch
 from t4scene import PlanningOutput, PlanningOutputMetadata, PlanningOutputs
-from t4scene.data.array_ops import to_numpy
 
 from e2e_devkit.common.artifact_io import fingerprint, write_json_atomic
 from e2e_devkit.common.devices import resolve_device
@@ -26,7 +25,7 @@ from e2e_devkit.common.launch import (
 from e2e_devkit.drivers.contract import Closes, Driver
 from e2e_devkit.evaluation.base.result import EvaluationResult
 from e2e_devkit.evaluation.evaluators.aggregation import release_diagnostics
-from e2e_devkit.evaluation.recording import EvaluationCase, EvaluationRunWriter
+from e2e_devkit.evaluation.recording import EvaluationCase, EvaluationRunWriter, host_plans
 from e2e_devkit.evaluation.runner import EvaluationRunner
 from e2e_devkit.evaluation.runtime.construction import build_scene_driver
 from e2e_devkit.evaluation.runtime.scoring_identity import scoring_identity
@@ -44,38 +43,6 @@ DRAWERS_STOPPED = (
     "the case drawing processes stopped: one could not open the source in a new process "
     "(its error is in this rank's log) or was killed"
 )
-
-
-def _host_plans(plans: Iterable[PlanningOutput | None]) -> list[PlanningOutput | None]:
-    """Copy tensor fields for recording and drawing once per device and dtype per scoring group."""
-    host = list(plans)
-    plan_fields = fields(PlanningOutput)
-    groups: defaultdict[tuple[torch.device, torch.dtype], list[tuple[Any, str, torch.Tensor]]] = (
-        defaultdict(list)
-    )
-    for i, plan in enumerate(host):
-        if plan is None:
-            continue
-        for field in plan_fields:
-            value = getattr(plan, field.name)
-            if not isinstance(value, torch.Tensor):
-                continue
-            if host[i] is plan:
-                host[i] = replace(plan)
-            if value.device.type == "cpu":
-                setattr(host[i], field.name, to_numpy(value, detach=True, copy_arrays=False))
-            else:
-                groups[value.device, value.dtype].append((host[i], field.name, value.detach()))
-    for group in groups.values():
-        # Horizons and candidate counts can differ. Restore views onto one flat host buffer.
-        parts = [value.reshape(-1) for _, _, value in group]
-        flat = to_numpy(torch.cat(parts) if len(parts) > 1 else parts[0], copy_arrays=False)
-        start = 0
-        for plan, name, value in group:
-            end = start + value.numel()
-            setattr(plan, name, flat[start:end].reshape(value.shape))
-            start = end
-    return host
 
 
 def config_fingerprint(config: SceneOpenLoopConfig) -> str:
@@ -287,7 +254,7 @@ def run(config: SceneOpenLoopConfig) -> dict[str, Any]:
     def finish_batches(group: list[tuple[list[Loaded], InferenceBatch]]) -> None:
         """Score loaded windows together, then report and record in original source order."""
         results = runner.finish_batches([batch for _, batch in group])
-        host = _host_plans(
+        host = host_plans(
             output if recording is not None or should_draw(result) else None
             for result, output in results
         )

@@ -190,6 +190,7 @@ the observation can use it only at its recorded ego pose.
   pose; the Driver reads its steering angle `steering_bias_rad` off and its speed and acceleration late, as the
   localization and the steering sensor of a car report them. A Driver that overwrites those inputs is not
   perturbed by them.
+- `recording` defaults to `none`. Choose `facts` or `full` to [rescore a saved batch](evaluation-runs.md#record-and-rescore-a-batched-closed-loop-job).
 - `pass_conditions` is `{default: {check: bool}, groups: {group: {check: bool}}}` (checks `collision`,
   `road_border`, `red_light_violation`, `strong_brake`, `goal_reach`, `snap`, all enforced unless
   switched off); a group without an entry uses `default`, and every row of a data list is in the group `driver`. A config

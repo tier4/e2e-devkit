@@ -48,6 +48,7 @@ LAYERS = (
             "evaluation",
             "evaluation/closed_loop",
             "evaluation/runner",
+            "evaluation/closed_loop/job",
             "evaluation/closed_loop/executed_scenes",
             "evaluation/open_loop",
         )
@@ -133,18 +134,18 @@ def test_an_unregistered_top_level_package_is_in_no_layer():
 
 
 @pytest.mark.parametrize(
-    "statement",
+    "statement, expected",
     [
-        "import e2e_devkit.evaluation.closed_loop.job",
-        "from e2e_devkit.evaluation.closed_loop import job",
-        "from e2e_devkit.evaluation import closed_loop",
-        "from .. import closed_loop",
-        "from ..closed_loop.job import PassRules",
+        ("import e2e_devkit.evaluation.closed_loop.job", "evaluation/closed_loop/job"),
+        ("from e2e_devkit.evaluation.closed_loop import job", "evaluation/closed_loop/job"),
+        ("from e2e_devkit.evaluation import closed_loop", "evaluation/closed_loop"),
+        ("from .. import closed_loop", "evaluation/closed_loop"),
+        ("from ..closed_loop.job import PassRules", "evaluation/closed_loop/job"),
     ],
 )
-def test_an_import_ranks_by_the_package_it_reaches(statement):
+def test_an_import_ranks_by_the_package_it_reaches(statement, expected):
     ((_, name),) = imports(statement, "e2e_devkit.evaluation.open_loop")
-    assert layer(name) == "evaluation/closed_loop"
+    assert layer(name) == expected
 
 
 def test_an_imported_name_ranks_by_its_module():

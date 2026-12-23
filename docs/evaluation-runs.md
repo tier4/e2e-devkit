@@ -8,6 +8,7 @@ the same recording for a separate scoring job.
 flowchart TB
   subgraph jobs["1 · Choose how to run"]
     Live["Open-loop job<br/>Read windows and run the Driver"]
+    Batch["Batched closed-loop job"]
     Replay["t4e2e evaluate<br/>Read a saved run"]
     Python["Python API<br/>Supply EvaluationCase objects"]
     Compare["evaluate-executed-scenes<br/>Align several models to one reference"]
@@ -22,10 +23,12 @@ flowchart TB
     Runner --> Sequence
   end
   Live -->|score_batch| Runner
+  Batch -->|score_batch| Runner
+  Batch -. optional export .-> Files
   Replay -->|evaluate| Runner
   Compare -->|score_batch| Runner
   Python -->|score or evaluate| Runner
-  Live -. optional export .-> Files["run.json + T4Scene files"]
+  Live -. optional export .-> Files["run.json and case evidence"]
   External -->|export| Files
   Bags -->|evaluation/run.json| Files
   Bags -->|index.json per model| Compare
@@ -132,9 +135,54 @@ Choose metrics that the recording can support.
 The offline CLI writes partial results and exits with code 1 when a requested
 metric is unavailable. The live open-loop job rejects drive metrics up front.
 
-The batched closed-loop job keeps its own rollout scoring, pass rules and traces.
-Its `t4.closed-loop.run` report also uses the filename `run.json`. Only a versioned
-evaluation index can be passed to `t4e2e evaluate`.
+## Record and rescore a batched closed-loop job
+
+The job sends one in-memory batch to `EvaluationRunner.score_batch`. The
+`batched_replay` evaluator computes segment metrics. Pass rules, per-group pooling,
+traces and the job manifest (`run.json`) stay with the job.
+
+Choose a top-level `recording` mode in the [job config](examples/closed_loop.yaml).
+Both recording modes write a self-contained `recording/run.json` across ranks.
+Choose a fresh output directory.
+
+| Mode | What can be evaluated later |
+| --- | --- |
+| `none` (default) | Live scoring only. No evaluation files are captured. |
+| `facts` | Replay metrics, failed attempts and perception-mode groups. |
+| `full` | Everything in `facts`, plus episode and planning metrics with compatible inputs. |
+
+Full capture stores the original reference range, an executed Scene, the actual
+observation windows at replan times and the original PlanningOutputs. It can
+increase memory usage and storage substantially, especially with camera or
+LiDAR inputs. A route ending at reset has no execution or plans.
+
+The execution contains one row per observed simulation tick. The object positions
+served at that tick are stamped on the simulation grid, even when replay repeats
+or skips source frames. Planning snapshots preserve the measurement ages and
+sensor perturbations seen by the driver. The terminal state after the last tick
+has no observation and remains in the numeric facts. An acceleration across a
+teleport is unknown. The source range stays on its original clock and cannot
+supply a time-aligned open-loop future for every decision. Fused replay omits
+ControlOutputs because a simulation step may contain multiple controller ticks.
+
+```sh
+t4e2e evaluate-closed-loop closed_loop.yaml --output-dir execution
+t4e2e evaluate --run execution/recording/run.json \
+  --config docs/examples/evaluators/batched_replay.yaml --output-dir scores
+```
+
+The replay evaluator reports per-route scalars and their macro means. Its
+`segment` diagnostics contain the nested job metrics. Enable `clearance_digests`
+for the sketches used in weighted percentile pooling. A failed rollout has
+no segment. Include `simulation_health` to count all attempts.
+
+Version 1 of the `batched_replay` facts stores the simulation step in seconds
+(`dt_s`), the per-route `perception_mode` (`replayer` or `reproducer`), the served route
+and motion tensors, and precomputed event masks.
+A contact count measures ticks with first contacts and includes obstacles.
+These facts support rescoring and regrouping the recorded events. Use `full` for a fresh
+geometry calculation, for example with `road_user_contact`. That evaluator counts
+distinct road users and needs complete annotation coverage and a resolved map.
 
 ## Record and rescore an open-loop job
 

@@ -1,15 +1,17 @@
 """Exchange evaluation cases in memory or through a versioned run.json and T4Scene files."""
 
 import shutil
-from collections.abc import Iterator, Mapping
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from t4scene import ControlOutputs, PlanningOutputs, T4Scene
+import torch
+from t4scene import ControlOutputs, PlanningOutput, PlanningOutputs, T4Scene
 from t4scene.autoware import register_regulatory_elements
 from t4scene.data.array_ops import is_tensor, to_numpy
 from t4scene.data.map import MapData
@@ -51,6 +53,38 @@ def _excluded_evaluators(value: object) -> tuple[str, ...]:
     if not isinstance(value, (list, tuple)):
         raise ValueError("excluded_evaluators must be a list of names")
     return tuple(dict.fromkeys(require_string_tuple(value, "excluded_evaluators")))
+
+
+def host_plans(plans: Iterable[PlanningOutput | None]) -> list[PlanningOutput | None]:
+    """Copy tensor fields for recording and drawing once per device and dtype per scoring group."""
+    host = list(plans)
+    plan_fields = fields(PlanningOutput)
+    groups: defaultdict[tuple[torch.device, torch.dtype], list[tuple[Any, str, torch.Tensor]]] = (
+        defaultdict(list)
+    )
+    for i, plan in enumerate(host):
+        if plan is None:
+            continue
+        for plan_field in plan_fields:
+            value = getattr(plan, plan_field.name)
+            if not isinstance(value, torch.Tensor):
+                continue
+            if host[i] is plan:
+                host[i] = replace(plan)
+            if value.device.type == "cpu":
+                setattr(host[i], plan_field.name, to_numpy(value, detach=True, copy_arrays=False))
+            else:
+                groups[value.device, value.dtype].append((host[i], plan_field.name, value.detach()))
+    for group in groups.values():
+        # Horizons and candidate counts can differ. Restore views onto one flat host buffer.
+        parts = [value.reshape(-1) for _, _, value in group]
+        flat = to_numpy(torch.cat(parts) if len(parts) > 1 else parts[0], copy_arrays=False)
+        start = 0
+        for plan, name, value in group:
+            end = start + value.numel()
+            setattr(plan, name, flat[start:end].reshape(value.shape))
+            start = end
+    return host
 
 
 def _rejected_stream(key: str, errors: Mapping[str, str]) -> bool:

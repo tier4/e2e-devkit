@@ -30,8 +30,8 @@ implementing a `Driver`. The [tutorial](docs/tutorial.ipynb) shows the whole pat
 Python 3.12 and [uv](https://docs.astral.sh/uv/) are required. Dataset
 files and model checkpoints are distributed separately.
 
-Checkout and wheel installs use the T4Scene SDK version pinned in
-`pyproject.toml`. The lockfile records the resolved commit.
+Checkout and wheel installs get the [T4Scene SDK](https://pypi.org/project/t4scene/) from PyPI.
+`pyproject.toml` pins the version and `uv.lock` records the package hashes.
 
 For a local checkout:
 
