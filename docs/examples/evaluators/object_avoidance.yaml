@@ -1,0 +1,13 @@
+# Required Scene evidence: ego with vehicle dimensions, and available recorded future box annotations.
+# Boxes and cylinders are the objects to avoid; polygons are left out.
+evaluators:
+  object_avoidance:
+    type: object_avoidance
+    horizon_s: 8.0
+    # Maximum absolute difference between an object observation timestamp and
+    # its Scene row timestamp, seconds, finite >= 0; default 0.2. Zero requires
+    # exact alignment. Predictions are interpolated to actual measurement times,
+    # not vice versa. Times must be ordered and inside the prediction horizon;
+    # this tolerance does not permit extrapolation. Unknown times use row times.
+    # Missing frames or a horizon with no observed boxes raise instead of passing.
+    timestamp_tolerance_s: 0.2

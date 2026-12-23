@@ -1,0 +1,23 @@
+T4 E2E DevKit
+Copyright TIER IV, Inc.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes software developed by third parties, also under the Apache License,
+Version 2.0:
+
+nuPlan devkit (https://github.com/motional/nuplan-devkit)
+Copyright 2021 Motional
+  e2e_devkit/vendor/nuplan/ is copied from it; only import statements are changed.
+
+NAVSIM (https://github.com/autonomousvision/navsim)
+Copyright 2024 autonomousvision
+  The PDM simulation and scoring in e2e_devkit/sim/proposals/,
+  e2e_devkit/evaluation/contacts/collisions.py and
+  e2e_devkit/evaluation/evaluators/proposal_score/, and the reference
+  implementation in tests/fixtures/pdms_reference.py and pdms_oracle.py, are
+  modified ports of its PDM simulator and scorer.
+
+The test data of the continuous integration (the ci-test-data releases) and
+docs/images/tutorial-drive.jpg are rendered with CARLA (https://github.com/carla-simulator/carla), whose assets are
+distributed under the CC-BY License.

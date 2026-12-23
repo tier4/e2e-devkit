@@ -1,0 +1,26 @@
+# Required Scene evidence: ego with front-bumper offset, native map and current route.
+# Pass if, over the horizon, the ego box centre stays on the route lanelets and
+# the tyres stay off their painted bounds (line_thin, line_thick, road_border);
+# virtual bounds may be crossed. Poses past the ends of the ego's own route lane
+# are not scored.
+evaluators:
+  lane_follow:
+    type: lane_follow
+    horizon_s: 8.0
+    # Largest distance in metres the ego box centre may lie outside the route
+    # lanelets, finite >= 0; default 0.05.
+    centre_tolerance_m: 0.05
+    # Metres the ego box is narrowed on each side to give the tyres, finite >= 0;
+    # default 0.10.
+    tyre_inset_m: 0.10
+    # Half width in metres of a painted line around its bound, finite >= 0;
+    # default 0.075.
+    line_half_width_m: 0.075
+    # Deepest reach in metres the tyres may have onto a painted line, finite >= 0;
+    # default 0.10. Once a tyre crosses the bound, the depth adds how far its
+    # corners lie outside the route lanelets.
+    max_line_depth_m: 0.10
+    # Largest gap in metres between chained route lanelets when finding the ego's
+    # own lane and its ends, finite >= 0; default 1.0.
+    chain_tolerance_m: 1.0
+    map_range_m: 200.0

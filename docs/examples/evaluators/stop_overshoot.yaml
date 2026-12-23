@@ -1,0 +1,14 @@
+# Required Scene evidence: ego and recorded future, native map and current route.
+# Compare predicted and recorded stop positions along the chained route.
+evaluators:
+  stop_overshoot:
+    type: stop_overshoot
+    horizon_s: 8.0
+    # Allowed positive overshoot in metres, finite >= 0; default 0.5.
+    # A stop is the median route position of the last sustained stop; otherwise
+    # the terminal position is used. Stopping earlier does not count as overshoot.
+    tolerance_m: 0.5
+    # A step at most this fast (m/s) is stopped; a stop is 0.5 s of them (default
+    # e2e_devkit.data.standstill.STANDSTILL_MPS, the default shown).
+    standstill_mps: 0.5
+    map_range_m: 200.0

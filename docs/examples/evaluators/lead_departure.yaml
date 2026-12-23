@@ -1,0 +1,10 @@
+# Offline closed-loop set-off of one executed episode in which the ego stands behind a
+# lead vehicle that sets off. The rules, the evidence and how to prepare it:
+# docs/lead-departure-scene-evaluation.md.
+evaluators:
+  lead_departure:
+    type: lead_departure
+    # The ego sets off when its speed rises through this (m/s; default
+    # e2e_devkit.data.standstill.STANDSTILL_MPS, the default shown). The lead's
+    # set-off in the reference is read at the same speed.
+    standstill_mps: 0.5

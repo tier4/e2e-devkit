@@ -1,0 +1,20 @@
+# Planner latency with a fixed timing span:
+#   t4e2e measure-latency latency.yaml --output latency.json [--device cuda:0]
+# The report gives per span p50/p90/p99/max/mean in ms, the device, the driver's inference
+# identity and the devkit revision. Report numbers from one device only.
+# Scenes are read and decoded before timing. A planning Driver is timed per decision
+# in the spans inputs (adapter.build_input_batch), model (planner.plan_batch),
+# outputs (adapter.convert_output) and total; another Driver as one span, drive.
+# Batch size 1. On CUDA every span is bounded by a device synchronisation.
+source:
+  factory: your_application.sources:build_source  # The same Source contract as scene_open_loop.
+  kwargs: {}
+driver:
+  factory: your_application.drivers:build_driver  # Receives device=<device> as a keyword.
+  kwargs: {}
+# Scenes to time, spread evenly over the Source; positive, default 100.
+scenes: 100
+# Untimed calls first (model loading, kernel compilation); default 10.
+warmup: 10
+# Timed passes over the selected Scenes; default 1.
+repeats: 1

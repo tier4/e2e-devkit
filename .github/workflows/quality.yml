@@ -1,0 +1,210 @@
+name: quality
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.13.6"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.plan.outputs.full }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 .github/scripts/plan_ci.py
+
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: true
+          cache-suffix: static-v1
+      - run: uv sync --locked --only-group dev
+      - run: uv run --no-sync ruff format --check .
+      - run: uv run --no-sync ruff check .
+      - name: Check workflows
+        run: |
+          curl --fail --silent --show-error --location \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            --output "$RUNNER_TEMP/actionlint.tar.gz"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+  checks:
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    name: Python 3.12 (${{ matrix.shard }}/3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: true
+          cache-suffix: cpu-all-v1
+      - run: uv sync --locked --no-group torch-default --group ci-cpu --all-extras
+      - name: Check dependency declarations
+        if: matrix.shard == 1
+        run: uv run --no-sync deptry . --no-ansi
+      # Pull requests only restore; main and dev pushes save, so a PR adds no entries.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.shard == 1
+        with:
+          path: .mypy_cache
+          key: mypy-v1-${{ runner.os }}-${{ runner.arch }}-3.12-${{ hashFiles('uv.lock', 'pyproject.toml') }}-${{ github.sha }}
+          restore-keys: |
+            mypy-v1-${{ runner.os }}-${{ runner.arch }}-3.12-${{ hashFiles('uv.lock', 'pyproject.toml') }}-
+      - if: matrix.shard == 1
+        run: uv run --no-sync mypy e2e_devkit
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.shard == 1 && github.event_name == 'push'
+        with:
+          path: .mypy_cache
+          key: mypy-v1-${{ runner.os }}-${{ runner.arch }}-3.12-${{ hashFiles('uv.lock', 'pyproject.toml') }}-${{ github.sha }}
+      - name: Require fixture-based data integration
+        if: matrix.shard == 1
+        run: |
+          uv run --no-sync pytest -q -ra tests/data_smoke.py --junitxml="$RUNNER_TEMP/synthetic-tests.xml"
+          uv run --no-sync python .github/scripts/check_junit.py "$RUNNER_TEMP/synthetic-tests.xml"
+      - name: Test
+        env:
+          T4E2E_TEST_SHARD: ${{ matrix.shard }}/3
+        run: uv run --no-sync pytest -q -ra --strict-markers --durations=20 -m "not data and not gpu" --junitxml="$RUNNER_TEMP/tests.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tests-python-3.12-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/tests.xml
+            ${{ runner.temp }}/synthetic-tests.xml
+          retention-days: 7
+
+  package:
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          # 2.8 GB of CUDA wheels would evict the CPU caches from the 10 GB repo quota.
+          enable-cache: false
+      - name: Build sdist and wheel
+        run: |
+          test "$(git rev-parse --is-shallow-repository)" = false
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          echo "T4E2E_PACKAGE_BASE_TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*')" >> "$GITHUB_ENV"
+      - name: Install wheel with locked dependencies in a fresh environment
+        run: |
+          uv export --locked --no-emit-project --no-emit-package t4scene --output-file "$RUNNER_TEMP/package-deps.txt"
+          uv venv "$RUNNER_TEMP/package-venv"
+          uv pip install --python "$RUNNER_TEMP/package-venv/bin/python" --require-hashes --requirement "$RUNNER_TEMP/package-deps.txt"
+          uv pip install --python "$RUNNER_TEMP/package-venv/bin/python" "$RUNNER_TEMP/dist/"*.whl
+          uv pip check --python "$RUNNER_TEMP/package-venv/bin/python"
+      - name: Test installed package outside the checkout, without any extra
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/package-venv/bin/python" -m pytest --import-mode=importlib -q -ra \
+            "$GITHUB_WORKSPACE/tests/package_smoke.py" \
+            --junitxml="$RUNNER_TEMP/package-tests.xml"
+          "$RUNNER_TEMP/package-venv/bin/python" "$GITHUB_WORKSPACE/.github/scripts/check_junit.py" "$RUNNER_TEMP/package-tests.xml"
+      - name: Checksum distributions
+        working-directory: ${{ runner.temp }}/dist
+        run: sha256sum ./*.whl ./*.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: distributions
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tests-package
+          path: ${{ runner.temp }}/package-tests.xml
+          retention-days: 7
+
+  ros:
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    uses: ./.github/workflows/integration.yml
+    with:
+      suite: ros
+
+  data:
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    uses: ./.github/workflows/integration.yml
+    with:
+      suite: data
+
+  ci:
+    if: always()
+    needs: [plan, static, checks, package, ros, data]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every selected CI job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          results = json.loads(os.environ["RESULTS"])
+          full = results["plan"]["outputs"].get("full")
+          if results["plan"]["result"] != "success" or full not in {"true", "false"}:
+              raise SystemExit("CI job selection did not succeed")
+          failed = [
+              name for name, job in results.items()
+              if job["result"] != (
+                  "success" if full == "true" or name in {"plan", "static"} else "skipped"
+              )
+          ]
+          if failed:
+              raise SystemExit(f"Required CI jobs did not succeed: {', '.join(failed)}")
+          PY

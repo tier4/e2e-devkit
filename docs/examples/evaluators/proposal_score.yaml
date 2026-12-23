@@ -1,0 +1,32 @@
+# For the Scene open-loop tool; consumes real saved or freshly inferred predictions.
+# No simulator execution or driving verdict.
+evaluators:
+  epdms:
+    type: proposal_score
+    version: v2  # v1 PDMS or v2 EPDMS; independent of prediction artifact version.
+    # Selected output metrics, e.g. [score, extended_comfort, history_comfort];
+    # null emits every metric of the version. score computes its component
+    # dependencies even when they are not emitted.
+    metric_names: null
+    device: auto  # torch device of the scorer: auto (this process's GPU when CUDA is available, else the CPU), cpu or cuda:N.
+    # Seconds between actual model predictions, not between trajectory points.
+    # 0.1 requires real same-recording 10 Hz predictions.
+    observation_interval_s: 0.5
+    # Maximum age [s] of selected object/turn-indicator measurements, matching the
+    # T4Scene generator's previous-message policy for indicators. Inclusive, finite, nonnegative.
+    # Future measurements fail; 0 requires exact row times. No values/times are changed.
+    observation_max_age_s: 0.2
+    # Positive prediction horizon and sample interval in seconds.
+    # For TTC the Scene must also cover nine extra 0.1-second future rows.
+    horizon_s: 4.0
+    interval_s: 0.1
+    # Cancel a component penalty when the recorded human receives it too; null takes
+    # the version's own (on for v2).
+    human_penalty_filter: null
+    # false: omit unavailable EC and renormalize score over available weights.
+    # true: fail this evaluator at anchors without an eligible predecessor.
+    # Both modes report predecessor coverage; neither fabricates a zero EC.
+    require_extended_comfort: false
+    # Capture the rollout as a CUDA Graph. Opt-in until a deployment validates numerical
+    # parity against eager simulation on its target driver and GPU.
+    compile_rollout: false

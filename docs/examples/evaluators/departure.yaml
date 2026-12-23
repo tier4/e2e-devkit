@@ -1,0 +1,9 @@
+# Required Scene evidence: ego.
+# Pass if maximum Euclidean displacement from the anchor reaches the threshold.
+evaluators:
+  departure:
+    type: departure
+    horizon_s: 5.0
+    # Minimum displacement in metres, finite >= 0; default 1.0.
+    # This is displacement from the start, not cumulative path length; equality passes.
+    minimum_displacement_m: 1.0

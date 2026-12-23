@@ -1,0 +1,16 @@
+# Requires ego and recorded ego future.
+# Emits ADE/FDE [m], heading errors [rad], miss indicator and sampled horizon;
+# no pass/fail verdict. Aggregates are case macro means, not pose-weighted means.
+evaluators:
+  trajectory_error:
+    type: prediction_error
+    # Seconds after the anchor, positive finite; default 8.0. Must be an integral
+    # number of interval_s. Prediction and reference must cover it fully.
+    horizon_s: 8.0
+    # Seconds between comparison poses, positive finite; default 0.1.
+    # Must match the Scene sampling grid. Predictions are resampled onto it;
+    # this setting does not change how a Source constructs its Scene window.
+    interval_s: 0.1
+    # Positive finite metres; default 2.0. Final displacement error strictly
+    # greater than this yields miss_rate=1, otherwise 0. Does not affect ADE/FDE.
+    miss_threshold_m: 2.0

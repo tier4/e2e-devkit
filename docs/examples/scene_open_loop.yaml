@@ -1,0 +1,55 @@
+# Run: t4e2e evaluate-scene-open-loop scene_open_loop.yaml --output-dir outputs/open_loop
+# Output, device and ranks are CLI options.
+# Replace the list path and driver factory with your evaluation inputs.
+# For an external indexed Scene source, replace input with:
+# source:
+#   factory: your_application.sources:build_source
+#   kwargs: {}
+# rank and world_size come from CLI options or --launch-ranks.
+input:
+  data_list: ./datalists/open_loop.json
+  # Semantic Scene validation; true by default. Disable only for validated datasets.
+  validate: true
+driver:
+  # Importable module:callable returning a Driver with drive_batch(Scenes)->list[PlanningOutput].
+  # The tool supplies device as a keyword; the factory owns model-specific settings.
+  factory: your_application.drivers:build_driver
+  kwargs: {}  # Passed unchanged, except device is supplied by the worker.
+  # The Driver's own `requirements` declare the Scene fields and frames it reads.
+# Positive integer cases per model call; default 8. Larger batches use more memory.
+# Save per-rank scoring evidence: none, reference (input.data_list), or portable.
+recording: none
+batch_size: 8
+# Positive integer inferred cases scored together in one evaluator call; default 128.
+# Larger chunks need fewer scoring calls and hold more plans in memory.
+scoring_batch_size: 128
+# Rank-local native map preparation threads. Zero disables map lookahead.
+map_workers: 0
+# Set evaluators: {} for inference only when recording is enabled.
+# Copy entries from evaluators/<type>.yaml (docs/examples/evaluators/).
+# Omitted evaluator options use its defaults. Multiple differently configured
+# instances of the same type are allowed; each needs a distinct mapping key.
+evaluators:
+  trajectory_error:
+    type: prediction_error
+# Optional caller-owned policy: factory returns a callable receiving SceneMetadata
+# and returning CaseOptions(evaluators, output_name). Defaults: run all
+# evaluators, use the sample ID as filename prefix, and report only overall totals.
+# Example factory: your_application.evaluation:build_case_policy
+# kwargs are passed unchanged to that factory (e.g. your project's assignments).
+case_policy: null
+# Optional caller-owned span policy: factory returns a callable receiving SceneMetadata
+# and the anchor time (integer ns), returning the span in seconds the sample is judged
+# over, or None for each evaluator's horizon.
+# Example factory: your_application.evaluation:build_span_policy
+span_policy: null
+# Optional Scene-tag prefixes, e.g. [lateral, event, traffic_light_color]: every metric is
+# also reported per "<prefix>:<value>" tag of a case's Scene, and per "<prefix>:none" for
+# cases whose Scene has no such tag. Default [] (overall totals only). The tags are the
+# Source's: SceneSource(..., scene_tags=read_tag_sets(...)) attaches them.
+# Import read_tag_sets from e2e_devkit.data.t4.tag_sets.
+tag_groups: []
+# failures (default): only cases whose verdict is false; all: every prediction;
+# none: disable automatic PNGs. Errors/unjudged cases are not
+# automatically considered failed verdicts. PNG failures are reported separately.
+visualize: failures

@@ -1,0 +1,23 @@
+# Requires ego (with its speed at the anchor) and recorded ego future.
+# Emits, per horizon, a 0/1 hit and the absolute lateral and longitudinal offsets [m]
+# from the recorded pose, along that pose's heading; plus hit (every horizon),
+# lateral_miss, longitudinal_miss, tolerance_scale and anchor_speed_mps.
+# No pass/fail verdict. Aggregates are case macro means: the mean of hit is the hit rate.
+evaluators:
+  trajectory_hit:
+    type: trajectory_hit
+    # Seconds after the anchor at which the plan is judged; positive, increasing.
+    # Default [3.0, 5.0]. Prediction and reference must cover the last one.
+    horizons_seconds: [3.0, 5.0]
+    # Lateral tolerance at each horizon, metres, at full speed scale. Default [1.0, 1.8].
+    lateral_tolerances_m: [1.0, 1.8]
+    # Longitudinal tolerance as a multiple of the lateral one; default 4.0.
+    longitudinal_ratio: 4.0
+    # Both tolerances are multiplied by a factor of the ego speed at the anchor:
+    # low_speed_scale at or below low_speed_mps, 1 at or above high_speed_mps,
+    # linear between. Defaults 1.4 m/s, 11.0 m/s and 0.5.
+    low_speed_mps: 1.4
+    high_speed_mps: 11.0
+    low_speed_scale: 0.5
+    # Seconds between comparison poses; default 0.1. Must match the Scene grid.
+    interval_s: 0.1

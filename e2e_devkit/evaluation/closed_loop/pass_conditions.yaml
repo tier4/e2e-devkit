@@ -1,0 +1,38 @@
+# The closed-loop pass rules a job uses when its config states no `pass_conditions`; a config's own
+# `pass_conditions` replaces them whole and has the same shape.
+#
+# Each check is a boolean: true enforces it (a rollout must satisfy it to pass), false ignores the metric.
+#   collision:           no at-fault collision (PDM's contact rule). contact.at_fault_count == 0
+#   road_border:         no curb / road-border hit. road_border.collision_count == 0
+#   red_light_violation: no red-light running. red_light_violation.count == 0
+#   strong_brake:        no hard brake. strong_brake.count == 0
+#   goal_reach:          reached goal. terminated == "goal"
+#   snap:                no emergency fallback. reproducer.snap_count == 0 (a replayer route never snaps)
+#
+# `default` applies to every group not listed under `groups`; a group's unset checks inherit it.
+pass_conditions:
+  default:
+    collision: true
+    road_border: true
+    red_light_violation: true
+    strong_brake: true
+    goal_reach: true
+    snap: true
+  groups:
+    lane_follow: &lane_follow
+      {collision: false, road_border: true, red_light_violation: false, strong_brake: false, goal_reach: false, snap: false}
+    intersection_pass: *lane_follow
+    departure: {collision: false, road_border: false, red_light_violation: false, strong_brake: false}
+    lane_change: {red_light_violation: false, strong_brake: false}
+    lane_keeping: {collision: false, red_light_violation: false, strong_brake: false, snap: false}
+    obstacle_avoidance: &avoidance {red_light_violation: false}
+    object_avoidance: *avoidance
+    unnecessary_stop: *avoidance
+    pedestrian_yield: &yield {red_light_violation: false, strong_brake: false, snap: false}
+    vehicle_yield: *yield
+    obstacle_stop: *yield
+    pedestrian_stop: *yield
+    traffic_light_go: {collision: false, road_border: false, red_light_violation: false, strong_brake: false}
+    traffic_light_stop: &light {strong_brake: false, snap: false}
+    stop_line: *light
+    traffic_light: *light

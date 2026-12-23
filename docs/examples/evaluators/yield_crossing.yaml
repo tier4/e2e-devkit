@@ -1,0 +1,44 @@
+# Offline closed-loop yielding verdict of one executed episode. Required evidence:
+# the executed Scene (ego poses and shape, road users as annotations with track
+# IDs, map) and a YieldCrossingReference in references["yield_crossing"]:
+# the episode's target track IDs, the recorded human path, and track IDs that never count.
+# Join broken tracks in the data layer before building the reference;
+# reproducer.yielding.RecordedYieldEpisode does both and picks the targets on the recording.
+# Pass if every target that crossed meets its line, the ego is at fault for no
+# contact with any road user, and it stays near the recorded route.
+evaluators:
+  yield_crossing:
+    type: yield_crossing
+    # Road user first: its PET in seconds must reach the line of its type (a
+    # TrackedObjectType name; vehicle covers cars, trucks, buses, motorcycles and
+    # trailers). A type left out is not judged on PET; any other type may be added.
+    pet_line_s: {pedestrian: 1.3, bicycle: 1.2, vehicle: 1.0}
+    # Ego first: the entry gap in seconds, from the ego's first tick in the conflict
+    # zone to the road user's, for every type. The replayed road user cannot react.
+    entry_gap_line_s: 2.4
+    # Ego first while slower than standstill_mps (m/s; default
+    # e2e_devkit.data.standstill.STANDSTILL_MPS, the default shown) when it leaves the spot:
+    # no verdict.
+    standstill_mps: 0.5
+    # Conflict zone: square cells (m), sample spacing inside boxes (m, <= cell_m; the
+    # cell of every sample is covered), smallest heading difference of a crossing
+    # (deg, < 180), smallest zone in cells.
+    cell_m: 0.1
+    sample_m: 0.05
+    crossing_angle_deg: 30.0
+    min_crossing_cells: 10
+    # Route: fail farther than route_deviation_m (m) from the recorded path, checked
+    # until route_end_margin_m (m) before its end.
+    route_deviation_m: 5.0
+    route_end_margin_m: 2.0
+    # Road users observed for less than this many seconds never count.
+    min_track_s: 1.0
+    # A road user centred behind the rear bumper and heading within this many degrees
+    # of the ego drove into it: not the ego's fault.
+    rear_heading_deg: 45.0
+    # Half window (s) of the road-user speed fit, and the smallest box side (m).
+    speed_half_window_s: 0.5
+    min_box_side_m: 0.1
+    # Torch device of the measurements: auto (the default: this process's GPU when CUDA is
+    # available, else the CPU), cpu or cuda:N; the results are the same.
+    device: auto

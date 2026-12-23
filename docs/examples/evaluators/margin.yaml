@@ -1,0 +1,63 @@
+# Offline closed-loop margin verdict of one executed episode (lane change, avoidance,
+# pull-out). Required evidence: the executed Scene (ego poses and shape, road users as
+# annotations with track IDs, map) and a MarginReference in
+# references["margin"]: the manoeuvre, the recorded human drive's poses,
+# the scene window's rows, track IDs that are never judged (no distance, no contact),
+# for avoidance only whether a trailing vehicle defines the scene, and whether the
+# scene is easy (every_road_user: no road user interacts with the ego, so every
+# candidate road user counts as a road user on every row, instead of the manoeuvre's
+# roles; the runner sets it for an easy lane change or avoidance).
+# Prepare recorded/executed pairs with evaluation.closed_loop.margin.RecordedMarginEpisode
+# before evaluation (docs/margin-scene-evaluation.md); it joins tracks once from the
+# recording and builds this reference for every model.
+# Pass if the ego is at fault for no contact that is judged, and its closest
+# box-to-box distance to every road user that counts, in each role it counts in,
+# reaches that role's line.
+evaluators:
+  margin:
+    type: margin
+    # Smallest distance (m) to a road user of each role; 0 m for now, so only a
+    # collision fails.
+    line_m: {road_user: 0.0, avoided_object: 0.0, oncoming: 0.0, oncoming_vru: 0.0}
+    # A distance counts only while the ego moves at least this fast (m/s; default
+    # e2e_devkit.data.standstill.STANDSTILL_MPS, the default shown).
+    standstill_mps: 0.5
+    # A vehicle, or a pedestrian or bicycle, this close (m) to the executed or the
+    # recorded ego inside the window is a candidate.
+    candidate_vehicle_m: 15.0
+    candidate_vru_m: 5.0
+    # Within this distance (m) of the recorded path, straddling lanes is not the
+    # ego's fault: the human drove there too.
+    on_path_m: 0.5
+    # After a contact that is not the ego's fault, the judging stops when that road
+    # user drives more than cut_depth_m (m) into the ego within cut_window_s (s):
+    # that many seconds of rows from the contact's row on, at least one row.
+    cut_depth_m: 0.5
+    cut_window_s: 3.0
+    # The lane the ego starts in follows its lanelets as far as they lie within this
+    # distance (m) of the recorded drive's path; a corner up to lane_tolerance_m (m)
+    # outside it still counts as inside, as in avoidance's lane running the ego's way.
+    start_lane_reach_m: 4.0
+    lane_tolerance_m: 0.1
+    # Avoidance, on the window's rows: a vehicle with a median speed below
+    # standing_mps (m/s) stands (an avoided object; an oncoming vehicle is held to
+    # that line on those of its oncoming rows on which its speed is below it); a
+    # moving road user heading more than oncoming_heading_deg (deg) off the recorded ego while
+    # within oncoming_range_m (m) of it is oncoming; an oncoming pedestrian or bicycle
+    # moves at least oncoming_min_mps (m/s, 90th percentile).
+    standing_mps: 1.0
+    oncoming_heading_deg: 120.0
+    oncoming_range_m: 60.0
+    oncoming_min_mps: 1.0
+    # Road users observed for less than this many seconds are dropped: no distance
+    # and no contact of theirs is judged.
+    min_track_s: 1.0
+    # A road user centred behind the rear bumper and heading within this many degrees
+    # of the ego drove into it: not the ego's fault.
+    rear_heading_deg: 45.0
+    # Half window (s) of the road-user speed fit, and the smallest box side (m).
+    speed_half_window_s: 0.5
+    min_box_side_m: 0.1
+    # Torch device of the measurements: auto (the default: this process's GPU when CUDA is
+    # available, else the CPU), cpu or cuda:N; the results are the same.
+    device: auto

@@ -1,0 +1,4 @@
+evaluators:
+  contact:
+    type: road_user_contact
+    device: auto

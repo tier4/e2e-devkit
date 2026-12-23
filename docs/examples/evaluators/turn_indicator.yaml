@@ -1,0 +1,11 @@
+# Required evidence: the planner's predicted turn indicator (PlanningOutput.turn_indicator);
+# a sample without one, or with UNKNOWN (no decision), is an evaluator error. No Scene evidence
+# is read.
+# Pass if the predicted turn indicator equals expected: success_rate_percent 100, else 0.
+# One decision per sample, so horizons and the case span do not apply.
+evaluators:
+  turn_indicator_off:
+    type: turn_indicator
+    # Required, no default: the public TurnIndicator name a correct planner predicts,
+    # one of DISABLED (off), LEFT, RIGHT or HAZARD.
+    expected: DISABLED

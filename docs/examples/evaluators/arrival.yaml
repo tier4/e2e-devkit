@@ -1,0 +1,12 @@
+# Required Scene evidence: ego and recorded ego future.
+# Pass when terminal position AND wrapped heading errors are within tolerance.
+evaluators:
+  arrival:
+    type: arrival
+    horizon_s: 8.0
+    # Maximum terminal Euclidean position error in metres, finite >= 0; default 2.0.
+    # Larger values accept a greater difference from the recorded endpoint.
+    position_tolerance_m: 2.0
+    # Maximum terminal absolute wrapped heading error in degrees, finite >= 0;
+    # default 10.0. Values >= 180 accept every finite orientation.
+    heading_tolerance_deg: 10.0

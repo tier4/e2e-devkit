@@ -1,0 +1,11 @@
+# Required Scene evidence: ego with front-bumper offset and native map.
+# Pass if, over the horizon, the ego box never touches a road border (a map line
+# string of type road_border); painted lines and route lanes are not looked at.
+evaluators:
+  simple_turn:
+    type: simple_turn
+    horizon_s: 8.0
+    # Largest box-to-border distance in metres that counts as touching, finite;
+    # default 0.0 (touching fails, any gap passes).
+    contact_m: 0.0
+    map_range_m: 200.0

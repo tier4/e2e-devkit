@@ -1,0 +1,10 @@
+# Required Scene evidence: ego.
+# Pass if maximum forward progress along anchor ego +x stays within the limit.
+evaluators:
+  yield_progress:
+    type: yield_progress
+    horizon_s: 5.0
+    # Allowed forward progress in metres, finite >= 0; default 0.5.
+    # Smaller values require the prediction to remain closer to its starting x.
+    # This checks motion restraint, not object priority or yielding causality.
+    maximum_forward_progress_m: 0.5

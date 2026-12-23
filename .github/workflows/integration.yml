@@ -1,0 +1,186 @@
+name: integration
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        type: string
+        default: ros
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Integration suite
+        type: choice
+        options: [ros, data]
+        default: ros
+  schedule:
+    - cron: "23 18 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  ros:
+    if: inputs.suite == 'ros' || github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The official ROS 2 Jazzy image (Ubuntu 24.04) has ROS and its apt source installed, which
+    # the runner needs about two minutes to install. Pinned by digest; a new digest or a new build
+    # step below needs a new `ros-msgs-v*` in the messages cache key.
+    container: ros:jazzy-ros-base@sha256:c7f97b40c5f31c00622bad14535a1fda6cc4d650f3c4c1b21e898cb68e68f75c
+    # A container job's steps run in sh, which has no `source`.
+    defaults:
+      run:
+        shell: bash
+    env:
+      AUTOWARE_MSGS_REV: 26b4627ef08c55d8dee1103395594bfb803f7111
+    steps:
+      # The image has no git: without it checkout downloads a tarball, with no history or tags
+      # for setuptools-scm.
+      - name: Install git and the build toolchain
+        run: |
+          apt-get update
+          apt-get install --no-install-recommends -y \
+            git ca-certificates curl \
+            ros-jazzy-rosbag2-py ros-jazzy-ament-cmake-auto \
+            ros-jazzy-rosidl-default-generators ros-jazzy-tf2-msgs \
+            ros-jazzy-nav-msgs ros-jazzy-sensor-msgs ros-jazzy-unique-identifier-msgs \
+            ros-jazzy-ament-cmake-python ros-jazzy-rosbag2-cpp ros-jazzy-rosbag2-compression \
+            python3-colcon-common-extensions cmake g++ libprotobuf-dev protobuf-compiler \
+            libeigen3-dev libyaml-cpp-dev pybind11-dev python3-dev pkg-config uuid-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The build depends on the two pinned sources, the image and the Protobuf compiler and runtime
+      # the T4Scene C++ code is generated with and linked against. Not on the whole apt state or
+      # uv.lock: apt-get pulls newer Jazzy patch releases (ABI-stable within the distro) and uv.lock
+      # changes with every dependency bump, and keying on them rebuilt the messages, about three
+      # minutes, on 3 of 36 sampled runs.
+      - name: Read the pinned T4Scene revision and the Protobuf toolchain
+        id: sdk
+        run: |
+          rev=$(python3 -c 'import tomllib; print(next(p["source"]["git"].split("#")[1] for p in tomllib.load(open("uv.lock", "rb"))["package"] if p["name"] == "t4scene"))')
+          if [[ ! $rev =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::uv.lock pins no T4Scene commit (got '$rev')"
+            exit 1
+          fi
+          protobuf=$(dpkg-query --show --showformat='${Package}=${Version}\n' libprotobuf-dev protobuf-compiler | sha256sum | cut -c 1-16)
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          echo "protobuf=$protobuf" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: messages-cache
+        with:
+          path: ${{ runner.temp }}/ros-install
+          key: ros-msgs-v3-${{ runner.os }}-${{ runner.arch }}-jazzy-${{ env.AUTOWARE_MSGS_REV }}-${{ steps.sdk.outputs.rev }}-protobuf-${{ steps.sdk.outputs.protobuf }}
+      - name: Build pinned Autoware messages and the T4Scene generator
+        if: steps.messages-cache.outputs.cache-hit != 'true'
+        env:
+          SDK_REV: ${{ steps.sdk.outputs.rev }}
+        run: |
+          git clone --filter=blob:none https://github.com/autowarefoundation/autoware_msgs.git "$RUNNER_TEMP/autoware_msgs"
+          git -C "$RUNNER_TEMP/autoware_msgs" checkout --detach "$AUTOWARE_MSGS_REV"
+          git clone --filter=blob:none https://github.com/tier4/T4Scene.git "$RUNNER_TEMP/T4Scene"
+          git -C "$RUNNER_TEMP/T4Scene" checkout --detach "$SDK_REV"
+          source /opt/ros/jazzy/setup.bash
+          MAKEFLAGS=-j2 colcon --log-base "$RUNNER_TEMP/ros-log" build \
+            --base-paths "$RUNNER_TEMP/autoware_msgs" "$RUNNER_TEMP/T4Scene/t4scene" "$RUNNER_TEMP/T4Scene/ros2/t4scene_ros" "$RUNNER_TEMP/T4Scene/ros2/t4scene_generation" \
+            --build-base "$RUNNER_TEMP/ros-build" --install-base "$RUNNER_TEMP/ros-install" \
+            --packages-up-to t4scene_generation \
+            --cmake-args -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/usr/bin/python3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          enable-cache: true
+          cache-suffix: cpu-ros-system-v1
+      - name: Run ROS bag integration without skips
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          source "$RUNNER_TEMP/ros-install/setup.bash"
+          uv venv --python /usr/bin/python3 --system-site-packages
+          uv sync --locked --no-group torch-default --group ci-cpu --all-extras --python /usr/bin/python3
+          uv run --no-sync python -c 'import rosbag2_py, t4scene_generation'
+          uv run --no-sync pytest -q -ra --strict-markers --durations=20 \
+            tests/data/rosbag/test_executed_scene.py \
+            --junitxml="$RUNNER_TEMP/ros-tests.xml"
+          uv run --no-sync python .github/scripts/check_junit.py "$RUNNER_TEMP/ros-tests.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tests-ros
+          path: ${{ runner.temp }}/ros-tests.xml
+          retention-days: 7
+
+  data:
+    if: inputs.suite == 'data'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Download and verify the recorded-scene test pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # The recorded-scene fixture this commit is tested against (docs/ci.md). A revision is
+          # a new release, named here with its digest in the commit that needs it.
+          DATA_TAG: ci-test-data-v1
+          DATA_SHA256: dc459e476b4d956012cf3529296a0fbb9e565320137fee859b5b29b5f221850d
+        run: |
+          export T4E2E_TEST_ROOT="$RUNNER_TEMP/t4-data/t4_dataset"
+          echo "T4E2E_TEST_ROOT=$T4E2E_TEST_ROOT" >> "$GITHUB_ENV"
+          if [[ -z "$DATA_TAG" || ! "$DATA_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::DATA_TAG and DATA_SHA256 must name the fixture release and its SHA-256; see docs/ci.md."
+            exit 1
+          fi
+          gh release download "$DATA_TAG" --repo "$GH_REPO" \
+            --pattern t4-ci-data.tar.gz --dir "$RUNNER_TEMP/test-pack"
+          echo "$DATA_SHA256  $RUNNER_TEMP/test-pack/t4-ci-data.tar.gz" | sha256sum --check
+          python3 - <<'PY'
+          import json
+          import os
+          import tarfile
+          from pathlib import Path
+          root = Path(os.environ["T4E2E_TEST_ROOT"])
+          root.parent.mkdir()
+          archive = Path(os.environ["RUNNER_TEMP"]) / "test-pack/t4-ci-data.tar.gz"
+          with tarfile.open(archive) as pack:
+              pack.extractall(root.parent, filter="data")
+          fixture = json.loads((root.parent / "fixture.json").read_text())
+          scene = (root / fixture["real_scene"]).resolve()
+          scene.relative_to(root.resolve())
+          if not (scene / "t4scene/manifest.json").is_file():
+              raise SystemExit("Test-data pack has no closed-loop fixture scene")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"T4E2E_REAL_SCENE={scene}\n")
+              env.write(f"T4E2E_REAL_ROOT={root}\n")
+          PY
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6"
+          python-version: "3.12"
+          enable-cache: true
+          # Same Python and sync as the Python 3.12 cell, so it shares that cache.
+          cache-suffix: cpu-all-v1
+      - run: uv sync --locked --no-group torch-default --group ci-cpu --all-extras
+      - name: Run CPU recorded-scene contracts without skips
+        run: |
+          uv run --no-sync pytest -q -ra --strict-markers --durations=20 \
+            -m 'data and not gpu' \
+            tests/evaluation/closed_loop/test_scene_job.py tests/data/t4/test_datalist_provenance.py \
+            tests/evaluation/evaluators/proposal_score/test_navsim_versions.py tests/test_tutorial.py \
+            --junitxml="$RUNNER_TEMP/data-tests.xml"
+          uv run --no-sync python .github/scripts/check_junit.py "$RUNNER_TEMP/data-tests.xml"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: tests-data
+          path: ${{ runner.temp }}/data-tests.xml
+          retention-days: 7

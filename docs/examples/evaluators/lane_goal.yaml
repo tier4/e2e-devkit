@@ -1,0 +1,73 @@
+# Offline closed-loop lane goal of one executed episode of a lane change, an avoidance or
+# a pull-out, easy or normal. Required evidence: the executed Scene (ego poses, an
+# EgoShape, the map and the route on its first row) and the margin evaluator's
+# MarginReference in references["margin"], of which it reads the manoeuvre (lane_change,
+# avoidance or pull_out), the scene window's rows, the ignored track IDs and whether the
+# scene is easy (every_road_user). The recorded (human) drive decides nothing. It never judges collisions: run it beside margin, and
+# such a case passes when both pass. Prepare recorded/executed pairs with
+# evaluation.closed_loop.margin.RecordedMarginEpisode(..., lane_goal=True)
+# (docs/margin-scene-evaluation.md).
+# The goal lane comes from the route on the first row: when the ego's box centre lies on
+# a preferred lanelet (the start), walking the route's preferred lanelets from there, the
+# first that does not continue the one before it is the sideways shift. A lane change
+# that starts off the preferred lane, and every pull-out, take the preferred lane of the
+# route segment they start in (a lane change only one lane beside its start; a pull-out on
+# no lanelet of a segment that prefers a lane: the nearest within off_route_reach_m).
+# Lane change: the target lane is the shifted lanelet and the preferred lanelets that
+# continue it up to the next shift (not the lanelets beside the start lane before it). Pass when
+# at least complete_share of the box is in it within complete_within_s (complete_within_easy_s
+# in an easy scene, the reference's every_road_user) of the box centre
+# reaching its start (the route's switch; else not_complete_in_time), inside the window (a
+# window that ends first: not_in_target_lane). Drifting out later does not undo it.
+# Avoidance: the start lane (the preferred lanelets up to the shift). The blocking vehicle
+# is the nearest vehicle standing still or nearly (median fitted speed below standing_mps;
+# never one of the reference's ignored_track_ids) with at least
+# blocking_share of its box in the start lane, wholly ahead of the ego's front bumper and
+# ending before the start lane does. Pass when, its rear
+# bumper past the vehicle's far end, at least lane_share of the box is back in the start
+# lane on a row inside the window (drifting out later, for a turn ahead, does not undo
+# it). A run that never gets past it fails (not_past_vehicle), one that gets past but is
+# never back in its lane fails (not_in_start_lane).
+# Pull-out: the segment's lane beside its stop. Pass when, on the window's last row, it
+# has left its stop (its rear bumper past where its front bumper was on the first row)
+# and at least lane_share of the box is in the lane: a stop area beside or in the lane
+# can hold much of the box in it from the start. Not leaving fails (not_left_stop).
+# No verdict: an avoidance starts off the preferred lane, a run starts on no lanelet of a
+# route segment that prefers a lane (and, for a pull-out, none is within off_route_reach_m),
+# the route asks for no lane change, a double lane change or a shift that is no lane change,
+# a lane change that starts in its target lane, no blocking vehicle, or a run that ended
+# before its window without reaching its goal (a lane change that missed its deadline
+# fails instead).
+evaluators:
+  lane_goal:
+    type: lane_goal
+    # Avoidance and pull-out: the share of the box (above 0, up to 1) that puts a run in a
+    # lane. A pull-out must be in its target lane on the window's last row, an avoidance back
+    # in its start lane on a row after the vehicle. A wide vehicle in a narrow lane, or a run
+    # still moving in, rarely has all of it in.
+    lane_share: 0.7
+    # Lane change: complete with this share of the box in the target lane (above 0, up to 1),
+    # at most this long (s) after the run itself reached the route's switch to that lane. In an
+    # easy scene no road user interacts with the ego: no gap to wait for, so less time.
+    complete_share: 0.95
+    complete_within_s: 12.0
+    complete_within_easy_s: 10.0
+    # A box up to this (m) outside the lane still counts as inside. Margin's value.
+    lane_tolerance_m: 0.1
+    # Avoidance: a standing vehicle blocks the start lane with this share of its box in it
+    # (above 0, up to 1; a car parked tight against the lane's edge has little of it in). A
+    # vehicle whose median fitted speed over the window is below standing_mps (m/s) stands
+    # (stricter than margin's 1.0, so slow traffic at the lane's edge is not it). Road users
+    # seen for less than min_track_s are blips; box sides are clamped to min_box_side_m; the
+    # speed fit reads speed_half_window_s either side of a row (margin's values).
+    blocking_share: 0.1
+    standing_mps: 0.5
+    min_track_s: 1.0
+    min_box_side_m: 0.1
+    speed_half_window_s: 0.5
+    # A pull-out whose box centre is on no lanelet of a route segment that prefers a lane takes
+    # the nearest such lanelet within this (m). A lane change looks under its box centre only.
+    off_route_reach_m: 5.0
+    # Torch device of the measurements: auto (the default: this process's GPU when CUDA is
+    # available, else the CPU), cpu or cuda:N; the results are the same.
+    device: auto

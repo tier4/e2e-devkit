@@ -1,0 +1,4 @@
+evaluators:
+  health:
+    type: simulation_health
+    simulator: null

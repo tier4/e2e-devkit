@@ -1,0 +1,10 @@
+# The judges of `t4e2e evaluate-executed-scenes --evaluators executed_scenes.yaml`: at most one
+# of each type. Each recorded Scene's case tags pick its judges; a Scene whose judge is left out
+# here is left out of the results. Options and their defaults: evaluators/margin.yaml,
+# evaluators/yield_crossing.yaml, evaluators/lead_departure.yaml and evaluators/lane_goal.yaml.
+evaluators:
+  margin: {type: margin}
+  yield_crossing: {type: yield_crossing}
+  lead_departure: {type: lead_departure}
+  # Lane changes, avoidances and pull-outs, judged beside margin (needed whenever margin is).
+  lane_goal: {type: lane_goal}

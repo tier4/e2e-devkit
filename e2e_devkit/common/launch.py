@@ -1,0 +1,366 @@
+"""Ranks of one run: who a process is, its share of the work, how ranks are launched and checked.
+
+A launcher gives each rank process `RANK`, `WORLD_SIZE` and `LOCAL_RANK` (the names torchrun uses)
+and, for a GPU rank, `CUDA_VISIBLE_DEVICES`. `RankInfo.from_environment` reads them back, and
+`common.devices.resolve_device` is the only consumer of the device.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from itertools import groupby
+from pathlib import Path
+from typing import Any, Optional, TypeVar
+
+from e2e_devkit.common.artifact_io import check_stamp, stamp, write_json_atomic
+from e2e_devkit.common.provenance import devkit_stamp
+from e2e_devkit.common.validation import require_rank
+
+T = TypeVar("T")
+
+#: Settings that decide where and how a run executes, never what it computes: no part of a run's
+#: identity (its content fingerprint), whether they sit in a config or among a command's options.
+EXECUTION_SETTINGS = frozenset(
+    {
+        "device",
+        "launch_ranks",
+        "map_workers",
+        "output",
+        "output_dir",
+        "rank",
+        "scoring_batch_size",
+        "timing",
+        "world_size",
+    }
+)
+
+RANK_RECORD_FORMAT = "t4.rank-record"
+RANK_RECORD_VERSION = 2
+
+
+@dataclass(frozen=True)
+class RankInfo:
+    """A process's rank of `world_size`, and whether a launcher started it.
+
+    A launched process leaves the merge of the ranks to the launcher.
+    """
+
+    rank: int = 0
+    world_size: int = 1
+    local_rank: int = 0
+    launched: bool = False
+
+    def __post_init__(self) -> None:
+        require_rank(self.rank, self.world_size)
+
+    @classmethod
+    def from_environment(cls, environ: Mapping[str, str] | None = None) -> RankInfo:
+        """The rank a launcher set in `RANK`, `WORLD_SIZE` and `LOCAL_RANK`.
+
+        Without `WORLD_SIZE` it is a lone process: rank 0 of 1, not launched.
+        """
+        environ = os.environ if environ is None else environ
+        if "WORLD_SIZE" not in environ:
+            return cls()
+        rank = int(environ["RANK"])
+        return cls(rank, int(environ["WORLD_SIZE"]), int(environ.get("LOCAL_RANK", rank)), True)
+
+    @property
+    def alone(self) -> bool:
+        """Whether this process is the whole run: it merges its own output."""
+        return self.world_size == 1 and not self.launched
+
+    def directory(self, output_dir: Path) -> Path:
+        """Where this rank writes: `output_dir` for a lone process, else `output_dir/rank-<rank>`.
+
+        The merge gathers the rank directories.
+        """
+        return output_dir if self.alone else output_dir / f"rank-{self.rank}"
+
+
+def shard_bounds(total: int, rank: int, world_size: int) -> tuple[int, int]:
+    """The `(start, count)` of `rank`'s contiguous part of `total` items.
+
+    Counts differ by at most one; the first `total % world_size` ranks take the extra item.
+    """
+    rank, world_size = require_rank(rank, world_size)
+    base, extra = divmod(total, world_size)
+    return rank * base + min(rank, extra), base + (rank < extra)
+
+
+def shard(
+    items: Sequence[T],
+    rank: int,
+    world_size: int,
+    group: Callable[[T], Any] | None = None,
+) -> list[T]:
+    """`rank`'s part of `items`: the one sharding rule, contiguous.
+
+    Without `group` it is `shard_bounds`' slice. With `group` (a sortable key, such as a
+    recording's map and name) the items are first ordered by it, equal keys keeping their order,
+    and a group is never split. Each group goes to the rank its midpoint item falls in, so a rank's
+    groups are adjacent (recordings of one map together) and the load follows the even share as
+    closely as whole groups allow.
+    """
+    if group is None:
+        start, count = shard_bounds(len(items), rank, world_size)
+        return list(items[start : start + count])
+    rank, world_size = require_rank(rank, world_size)
+    groups = [list(run) for _, run in groupby(sorted(items, key=group), key=group)]
+    total = sum(map(len, groups))
+    mine, seen = [], 0
+    for run in groups:
+        if (seen + len(run) // 2) * world_size // total == rank:
+            mine += run
+        seen += len(run)
+    return mine
+
+
+# ---- launching -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RankLaunch:
+    """Outcome of one launched rank; `log_path` is relative to the output directory."""
+
+    rank: int
+    status: str  # "completed" or "failed"
+    returncode: Optional[int]
+    started_at: str
+    finished_at: str
+    duration_s: float
+    log_path: str
+    error: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class DistributedLaunchResult:
+    """Outcome of one launch; `run_id` only labels it (a run's identity is its content fingerprint)."""
+
+    run_id: str
+    status: str  # "completed" or "failed"
+    world_size: int
+    ranks: tuple[RankLaunch, ...]
+    merge_error: Optional[str] = None
+
+    @property
+    def succeeded(self) -> bool:
+        return self.status == "completed"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "status": self.status,
+            "world_size": self.world_size,
+            "merge_error": self.merge_error,
+            "ranks": [asdict(rank) for rank in self.ranks],
+        }
+
+
+def cpu_share(rank: int, world_size: int) -> set[int]:
+    """The CPUs that rank `rank` of `world_size` local ranks runs on.
+
+    The shares are disjoint and contiguous slices of this process's allowed CPUs, as
+    `shard_bounds` splits them. With more ranks than CPUs, a CPU is shared round-robin.
+    """
+    allowed = sorted(os.sched_getaffinity(0))
+    start, count = shard_bounds(len(allowed), rank, world_size)
+    return set(allowed[start : start + count]) or {allowed[rank % len(allowed)]}
+
+
+class LocalDistributedLauncher:
+    """Run `command` once per rank with `RANK`, `WORLD_SIZE` and `LOCAL_RANK` set.
+
+    When `devices` is given, rank r sees only `devices[r]` (`CUDA_VISIBLE_DEVICES`); a device
+    listed k times runs k ranks. Every rank is pinned to its `cpu_share`, so `usable_cpus()` in a
+    rank is its share of the job's CPUs. After every rank succeeded, `merge()` runs. Rank logs and
+    the final status are under `output_dir/orchestration`.
+    """
+
+    def __init__(
+        self,
+        output_dir: str | Path,
+        *,
+        world_size: int,
+        devices: Optional[Sequence[str]] = None,
+    ) -> None:
+        if devices is not None and len(devices) < world_size:
+            raise ValueError(f"{world_size} ranks need {world_size} devices, {len(devices)} given")
+        self.output_dir = Path(output_dir).resolve()
+        self.world_size = world_size
+        self.devices = devices
+        self.run_id = f"run-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{os.getpid()}"
+
+    def run(
+        self, command: Sequence[str], *, merge: Optional[Callable[[], Any]] = None
+    ) -> DistributedLaunchResult:
+        status_dir = self.output_dir / "orchestration"
+        status_dir.mkdir(parents=True, exist_ok=True)
+        with ThreadPoolExecutor(max_workers=self.world_size) as executor:
+            ranks = tuple(
+                executor.map(lambda rank: self._run_rank(rank, command), range(self.world_size))
+            )
+        merge_error = None
+        succeeded = all(rank.status == "completed" for rank in ranks)
+        if succeeded and merge is not None:
+            try:
+                merge()
+            except Exception as error:
+                merge_error, succeeded = f"{type(error).__name__}: {error}", False
+        result = DistributedLaunchResult(
+            self.run_id,
+            "completed" if succeeded else "failed",
+            self.world_size,
+            ranks,
+            merge_error,
+        )
+        write_json_atomic(status_dir / "run.json", result.as_dict())
+        return result
+
+    def _environment(self, rank: int) -> dict[str, str]:
+        environment = {
+            "RANK": str(rank),
+            "WORLD_SIZE": str(self.world_size),
+            "LOCAL_RANK": str(rank),
+        }
+        if self.devices is not None:
+            environment["CUDA_VISIBLE_DEVICES"] = self.devices[rank]
+        return environment
+
+    def _run_rank(self, rank: int, command: Sequence[str]) -> RankLaunch:
+        log_path = self.output_dir / "orchestration" / f"rank-{rank}.log"
+        started, clock = datetime.now(timezone.utc).isoformat(), time.monotonic()
+        returncode, error = None, None
+        cpus = cpu_share(rank, self.world_size)
+        # The rank inherits the CPU affinity of the thread that starts it. Setting it on this
+        # (pool) thread, not in a `preexec_fn`, keeps the child from running Python between
+        # fork and exec, which can deadlock in a threaded parent.
+        inherited = os.sched_getaffinity(0)
+        try:
+            os.sched_setaffinity(0, cpus)
+            with log_path.open("w", encoding="utf-8") as log:
+                returncode = subprocess.run(
+                    list(command),
+                    env={**os.environ, **self._environment(rank)},
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    check=False,
+                ).returncode
+            if returncode:
+                error = f"rank exited with code {returncode}"
+        except Exception as failure:
+            error = f"rank orchestration failed: {type(failure).__name__}: {failure}"
+            with log_path.open("a", encoding="utf-8") as log:
+                log.write(f"orchestration failure: {error}\n")
+        finally:
+            os.sched_setaffinity(0, inherited)
+        return RankLaunch(
+            rank=rank,
+            status="completed" if error is None else "failed",
+            returncode=returncode,
+            started_at=started,
+            finished_at=datetime.now(timezone.utc).isoformat(),
+            duration_s=time.monotonic() - clock,
+            log_path=str(log_path.relative_to(self.output_dir)),
+            error=error,
+        )
+
+
+def launch_command(command: str, argv: Sequence[str]) -> list[str]:
+    """The command line that runs the devkit command `command` with `argv` in a new process."""
+    return [sys.executable, "-m", "e2e_devkit.cli", command, *argv]
+
+
+# ---- the merge contract ----------------------------------------------------------------------
+
+
+def write_rank_record(path: Path, info: RankInfo, run: str, **fields: Any) -> None:
+    """Write the record that rank `info.rank` completed run `run`, with `fields`.
+
+    `run` is a content fingerprint of what the rank ran. The record also holds this devkit's
+    `devkit_stamp`. A rank writes it last, and removes its old one first, so a record means a
+    complete rank of this run.
+    """
+    write_json_atomic(
+        path,
+        {
+            **stamp(RANK_RECORD_FORMAT, RANK_RECORD_VERSION),
+            "rank": info.rank,
+            "world_size": info.world_size,
+            "run": run,
+            "devkit": devkit_stamp(),
+            **fields,
+        },
+        sort_keys=False,
+    )
+
+
+def read_rank_records(paths: Sequence[Path], *, run: str | None = None) -> list[dict]:
+    """The records `paths[r]` of ranks 0..n-1, which must be the complete, current ranks of one run.
+
+    That is: this format and version, rank r of n, one `run` (the given one, when given), and one
+    devkit. The merges of open loop, closed loop and the closed-loop report all start here.
+
+    :raises FileNotFoundError: for a rank without a record (it did not complete).
+    :raises ValueError: for any other violation.
+    """
+    if not paths or len({path.resolve() for path in paths}) != len(paths):
+        raise ValueError("a merge needs nonempty distinct rank records")
+    records: list[dict] = []
+    for rank, path in enumerate(paths):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError(f"{path} is not a rank record: {error}") from error
+        check_stamp(record, RANK_RECORD_FORMAT, RANK_RECORD_VERSION, what=f"rank record {path}")
+        if (record["rank"], record["world_size"]) != (rank, len(paths)):
+            raise ValueError("the ranks must form the complete declared world_size")
+        expected = run if run is not None else (records[0] if records else record)["run"]
+        if record["run"] != expected:
+            raise ValueError("the ranks ran different runs")
+        if records and record["devkit"] != records[0]["devkit"]:
+            raise ValueError(
+                f"the ranks ran different devkits ({records[0]['devkit']} and {record['devkit']});"
+                " rerun them on one"
+            )
+        records.append(record)
+    return records
+
+
+def input_record(identity: str | None, size: int) -> dict[str, Any]:
+    """What a rank records of the whole input it sharded from.
+
+    `identity` is a fingerprint of the input's content that every rank computes before sharding
+    (None when the input has none). `size` is the input's size in cases.
+    """
+    return {"identity": identity, "size": size}
+
+
+def check_input_coverage(records: Sequence[dict], items: Sequence[Sequence[Any]]) -> None:
+    """Refuse ranks that did not shard one input and cover it exactly once.
+
+    `records` are as `read_rank_records` returns them, each with an `input` (`input_record`);
+    `items[r]` are the items rank r ran. An input without an identity is checked for coverage only.
+
+    :raises ValueError: when the ranks recorded different inputs, or their items are not as many
+        as the input's size or repeat one.
+    """
+    inputs: list[Any] = [record.get("input") for record in records]
+    if any(not isinstance(one, dict) for one in inputs):
+        raise ValueError("a rank record lacks its input; rerun the rank")
+    if any(one != inputs[0] for one in inputs):
+        raise ValueError("the ranks sharded different inputs; rerun them on one input")
+    ran = [item for part in items for item in part]
+    if len(ran) != inputs[0]["size"] or len(set(map(str, ran))) != len(ran):
+        raise ValueError(
+            f"the ranks ran {len(ran)} items ({len(set(map(str, ran)))} distinct) of an input of"
+            f" {inputs[0]['size']}; they must cover it exactly once"
+        )

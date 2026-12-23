@@ -1,0 +1,14 @@
+# Required Scene evidence: ego and recorded future, native map and current route.
+# Use recorded lane-change direction and native lane widths to judge completion.
+# Missing a detectable recorded lane change produces a failed verdict.
+evaluators:
+  lane_change:
+    type: lane_change
+    horizon_s: 8.0
+    # Positive finite lateral shift in metres; default 1.0. Used to detect a
+    # recorded change and as a lower bound on the lane-width-based tolerance.
+    minimum_lateral_shift_m: 1.0
+    # Maximum endpoint gap in metres when joining source-lane geometry, finite
+    # >= 0; default 1.0. Larger values allow more separated lane pieces to join.
+    chain_tolerance_m: 1.0
+    map_range_m: 200.0

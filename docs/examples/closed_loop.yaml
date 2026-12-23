@@ -1,0 +1,48 @@
+# A closed-loop job: `t4e2e evaluate-closed-loop closed_loop.yaml --output-dir outputs/closed_loop`.
+# A planning-only Driver rebuilds its inputs from public Scenes, over the rows of a data list.
+# The recording must carry consecutive LiDAR frames; the rollout reads the frames after the row's.
+# Every key the job accepts is shown; see docs/driver.md for each.
+input:
+  data_list: list.json
+  center_stride: null  # One row per N frames of each scene; null keeps every row of the list.
+  max_rows: null       # At most this many rows; null keeps them all.
+  batch_size: 32       # Rows rolled out together.
+driver:
+  factory: your_application.models:build_driver  # Receives device=<device> as a keyword.
+  kwargs: {}
+  identity:
+    model_revision: null
+    artifacts: {}  # name: /path/to/checkpoint; resume compares content hashes.
+    preprocessing: {version: your_public_scene_preprocessing_v1}
+    sampling: null  # For stochastic models: {seed: 0, policy: your_sampling_policy_v1}.
+# The sensors read are the ones the Driver's adapter declares (its `sensors` property); the job
+# reads the Driver's history plus the current row.
+simulator:
+  perception_mode: reproducer   # or replayer; omit when the range list names each span's mode
+  replan_steps: 1               # A plan every tick.
+  goal_reach_m: 5.0
+  # Seconds per episode for an anchor list. Omit for a range list, whose spans set the duration.
+  episode_s: 20
+  # Ticks per recorded frame at most (the perception mode's default when omitted); 1 under replayer
+  # ends a row with its recording.
+  max_steps_per_frame: 3
+# How the ego follows its plan: an executor name and its parameters (docs/driver.md lists them).
+executor: {name: placed, params: {}}
+# Each row is rolled out once under each perturbation; [{}] is one unperturbed rollout.
+perturbations:
+  - {start_lateral_m: 0.0, steering_bias_rad: 0.0, observed_speed_lag_s: 0.0, observed_accel_lag_s: 0.0}
+# A Scene carries no route lanes, so no red light is measured. Without pass_conditions the packaged
+# per-group table (e2e_devkit/evaluation/closed_loop/pass_conditions.yaml) applies.
+pass_conditions:
+  default: {red_light_violation: false}
+# Optional: also mine. mined.jsonl gets each route's first offence under these rules and the frames
+# credited with it, summary.json the pseudo MpD, and mined_scenes/ a training Scene for every credited
+# frame whose repaired label (the ego future joining the simulated ego back onto the recording with
+# data.augmentation.frenet_join.FrenetJoin) keeps label.agent_clearance_m from the recorded agents and
+# border_margin_m from the road border. Leave the block out for a job that does not mine.
+mining:
+  border_margin_m: 0.1
+  moving_mps: 1.0
+  credit_gap_ticks: 15
+  credit_width_ticks: 15
+  label: {horizon_s: 8.0, agent_clearance_m: 0.2}

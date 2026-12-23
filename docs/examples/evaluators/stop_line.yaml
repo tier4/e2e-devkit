@@ -1,0 +1,19 @@
+# Required Scene evidence: ego with front-bumper offset, native map and current route.
+# Pass if the front does not cross the nearest stop line ahead beyond tolerance,
+# and the prediction either holds a stop or can stop before the line.
+# No line found is a failed verdict.
+evaluators:
+  stop_line:
+    type: stop_line
+    horizon_s: 8.0
+    # Assumed positive finite braking deceleration in m/s^2.
+    # End-of-horizon stopping distance is v^2/(2*a). Increasing a reduces the
+    # required remaining distance; this does not change the predicted trajectory.
+    stopping_deceleration_mps2: 1.0
+    # A step at most this fast (m/s) is stopped; a stop is 0.5 s of them
+    # (e2e_devkit.data.standstill.STANDSTILL_MPS).
+    standstill_mps: 0.5
+    # Allowed distance beyond the stop line in metres, finite >= 0.
+    # Applied both to crossing and remaining stopping-distance checks.
+    stop_line_tolerance_m: 0.5
+    map_range_m: 200.0
