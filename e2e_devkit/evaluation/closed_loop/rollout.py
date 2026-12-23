@@ -16,7 +16,8 @@ from typing import Any, Protocol
 
 import numpy as np
 import torch
-from t4scene import PlanningOutput, T4Scene
+from t4scene import PlanningOutput, PlanningOutputMetadata, PlanningOutputs, T4Scene
+from t4scene.data.array_ops import to_numpy
 from t4scene.data.ego import TurnIndicator
 from t4scene.data.timestamps import scene_interval_ns
 from t4scene.protobuf import MapResourceStore
@@ -34,6 +35,7 @@ from e2e_devkit.evaluation.closed_loop.judging import RowScene, judge_rollout
 from e2e_devkit.evaluation.closed_loop.label_repair import repair_labels
 from e2e_devkit.evaluation.closed_loop.mining import LabelRules, MiningRules, mined_records
 from e2e_devkit.evaluation.closed_loop.summary import Route
+from e2e_devkit.evaluation.recording import EvaluationCase, host_plans
 from e2e_devkit.evaluation.runtime.bisect import split_on_failure
 from e2e_devkit.geometry.angles import unwrap_yaws, xy_yaw_to_xy_cos_sin
 from e2e_devkit.geometry.polylines import interpolate_at_frames
@@ -52,7 +54,7 @@ from e2e_devkit.sim.batched.simulator import (
     BatchedReplaySimulator,
     SimulatorConfig,
 )
-from e2e_devkit.sim.observations import LiveEgo, live_scenes
+from e2e_devkit.sim.observations import LiveEgo, executed_scene, live_scenes
 
 from .episodes import EpisodeRow, episode_rows
 
@@ -81,6 +83,7 @@ class Batch:
     settings: dict[str, Any]
     mined: list[dict[str, Any]] = field(default_factory=list)
     scenes: list[T4Scene] = field(default_factory=list)
+    cases: dict[str, EvaluationCase] | None = None
 
 
 class ClosedLoopInput(Protocol):
@@ -179,6 +182,7 @@ class SceneInput:
     executor: ExecutorSpec = ExecutorSpec()
     perturbations: Sequence[Perturbation] = (Perturbation(),)
     batch_size: int = 32
+    recording: str = "none"
     scope: Mapping[str, Any] = field(default_factory=dict)
     mining: MiningRules | None = None
 
@@ -206,6 +210,7 @@ class SceneInput:
             **extent,
             "sensors": self.sensors.__dict__,
             "perturbations": [asdict(p) for p in self.perturbations],
+            **({"recording": self.recording} if self.recording != "none" else {}),
             "mining": None if self.mining is None else asdict(self.mining),
             "components": fingerprint(require_mapping(self.scope, "scope")),
         }
@@ -323,7 +328,11 @@ class SceneInput:
         config = replace(
             self.configs[mode],
             dt=scene_dt(episodes),
-            record_ego_history=self.mining is not None and self.mining.label is not None,
+            record_ego_history=self.recording == "full"
+            or (self.mining is not None and self.mining.label is not None),
+        )
+        decisions: list[list[tuple[T4Scene, PlanningOutput]]] | None = (
+            [[] for _ in batch] if self.recording == "full" else None
         )
         results = roll_out_scenes(
             self.driver,
@@ -331,6 +340,7 @@ class SceneInput:
             config,
             self.device,
             executor=self.executor,
+            decisions=decisions,
             sensors=self.sensors,
             sensor_windows=[opened[r.scene].window for r in batch]
             if self.sensors != NO_SENSORS
@@ -341,6 +351,13 @@ class SceneInput:
         )
         with timer.stage("judge"):
             results.update(judge_rollout(results, config.dt, [_row_scene(e) for e in episodes]))
+        cases = None
+        if decisions is not None:
+            with timer.stage("record_scenes"):
+                cases = _record_cases(batch, episodes, decisions, results, config.dt)
+            if self.mining is None or self.mining.label is None:
+                for name in EGO_HISTORY_RECORD:
+                    del results[name]
         jobs = self._route_jobs(batch, episodes, mode, opened)
         settings = {
             "goal_reach_m": config.goal_reach_m,
@@ -348,11 +365,11 @@ class SceneInput:
             "diverge_after": config.diverge_after,
         }
         if self.mining is None:
-            return Batch(jobs, results, config.dt, settings)
+            return Batch(jobs, results, config.dt, settings, cases=cases)
         with timer.stage("mine"):
             mined = self._mined(batch, episodes, results, config, self.mining)
         if self.mining.label is None:
-            return Batch(jobs, results, config.dt, settings, mined, [])
+            return Batch(jobs, results, config.dt, settings, mined, [], cases)
         with timer.stage("repair"):
             mined, scenes = repair_labels(
                 mined,
@@ -368,7 +385,7 @@ class SceneInput:
                 self.device,
             )
         shown = {key: value for key, value in results.items() if key not in EGO_HISTORY_RECORD}
-        return Batch(jobs, shown, config.dt, settings, mined, scenes)
+        return Batch(jobs, shown, config.dt, settings, mined, scenes, cases)
 
     def _row_span(self, row: EpisodeRow, store: StoredScene) -> tuple[int, int]:
         """The recorded rows ``[start, stop)`` a row rolls out, from its first tracked object on."""
@@ -476,6 +493,65 @@ class SceneInput:
         )
 
 
+def _record_cases(rows, episodes, decisions, results, dt):
+    """Pack the observed ticks on the execution clock and the original range on its own clock."""
+    lead = episodes[0].history.shape[1] - 1
+    grounds = pad_sequence(
+        [torch.as_tensor(episode.ground) for episode in episodes],
+        batch_first=True,
+        padding_value=float("nan"),
+    )
+    ground = interpolate_at_frames(
+        grounds,
+        results["ego_history_ground"][:, :, -1].cpu().to(grounds.dtype) + lead,
+        lead + results["frame_counts"].cpu(),
+    ).numpy()
+    motion = {
+        key: results["ego_history" + suffix][:, :, -1].cpu().numpy()
+        for key, suffix in (
+            ("pose", ""),
+            ("speed", "_speed"),
+            ("yaw_rate", "_yaw_rate"),
+            ("steering", "_steering"),
+            ("turns", "_turns"),
+        )
+    }
+    served = results["frame"].cpu().numpy()
+    snapped = results["teleported"].cpu().numpy()
+    cases = {}
+    for i, (row, episode, steps, count) in enumerate(
+        zip(rows, episodes, decisions, results["ticks"].tolist(), strict=True)
+    ):
+        reference = episode.rows(0, 1, episode.frames - 1)
+        if not count:
+            # A route may already be at its goal when the rest of its batch starts.
+            cases[row.token] = EvaluationCase(case_id=row.token, reference_scene=reference)
+            continue
+        meta = replace(reference.scene_metadata, scene_id=row.token)
+        live = LiveEgo(
+            **{key: values[i : i + 1, :count] for key, values in motion.items()},
+            dt=dt,
+            height=ground[i : i + 1, :count, 0],
+            up=ground[i : i + 1, :count, 1:],
+            speed_lag_s=np.zeros(1),
+            accel_lag_s=np.zeros(1),
+            steering_bias_rad=np.zeros(1),
+        )
+        execution = executed_scene(
+            replace(reference, scene_metadata=meta), served[i, :count], live, snapped[i, :count]
+        )
+        cases[row.token] = EvaluationCase(
+            case_id=row.token,
+            reference_scene=reference,
+            executed_scene=execution,
+            planning_scenes=tuple(replace(scene, scene_metadata=meta) for scene, _ in steps),
+            planning_outputs=PlanningOutputs(
+                PlanningOutputMetadata(row.token), [plan for _, plan in steps]
+            ),
+        )
+    return cases
+
+
 def _row_scene(episode: SceneEpisode) -> RowScene:
     """Judge exactly the simulated rows, excluding the driver's initial history."""
     scene = episode.scene.slice_time(episode.scene.current_index, len(episode.scene.timestamps_ns))
@@ -492,6 +568,7 @@ def roll_out_scenes(
     sensors: SensorRequest = NO_SENSORS,
     sensor_windows: Sequence[Callable] | None = None,
     history_frames: int,
+    decisions: list[list[tuple[T4Scene, PlanningOutput]]] | None = None,
     perturbations: Sequence[Perturbation] | None = None,
     timer: StageTimer = NO_TIMING,
 ) -> dict[str, torch.Tensor]:
@@ -562,6 +639,7 @@ def roll_out_scenes(
                 sensor_windows,
                 history_frames,
                 device,
+                decisions,
                 perturbations,
                 timer,
             )
@@ -584,6 +662,7 @@ def _plan(
     sensor_windows: Sequence[Callable] | None,
     history_frames: int,
     device: torch.device,
+    decisions: list[list[tuple[T4Scene, PlanningOutput]]] | None = None,
     perturbations: Sequence[Perturbation] | None = None,
     timer: StageTimer = NO_TIMING,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
@@ -673,6 +752,11 @@ def _plan(
             plans.append(_on_ticks(output, s_to_ns(sim.config.dt)))
             turns.append(output.turn_indicator or TurnIndicator.DISABLED)
         published = published_plans(torch.stack(plans).to(device), sim.config.dt)
+    if decisions is not None:
+        with timer.stage("record_scenes"):
+            for row, scene, host_plan in zip(rows, observations, host_plans(outputs), strict=True):
+                # A planner may reuse host buffers on the next inference.
+                decisions[row].append((scene, to_numpy(host_plan, detach=True, copy_arrays=True)))
     return published, torch.tensor(turns, dtype=torch.long, device=device)
 
 

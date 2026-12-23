@@ -110,6 +110,7 @@ the packages inside it need not sit together: `data` (the modules directly in `d
 | `evaluation` | The latency job and the [evaluation recording format](../evaluation-runs.md) |
 | `evaluation/closed_loop` | Batched rollouts, scenario selection and joining executions to a reference |
 | `evaluation/runner` | Batch scoring, per-metric aggregation and the [recorded evaluation report](../evaluation-runs.md) |
+| `evaluation/closed_loop/job` | Score batched rollouts with the shared runner, export attempts and pool the job report |
 | `evaluation/closed_loop/executed_scenes` | Compare multiple executions using the shared runner and combine scenario verdicts |
 | `evaluation/open_loop` | Open-loop jobs that run inference and call the shared scoring layer |
 | `training` | Validation callbacks and samplers |

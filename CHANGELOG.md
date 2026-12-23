@@ -2,6 +2,11 @@
 
 What users of the devkit will notice in each release, newest first.
 
+## Unreleased
+
+- Score batched replay during simulation or from recorded episodes.
+- Install the T4Scene Python SDK from PyPI.
+
 ## 0.4.0 - 2026-12-23
 
 The first public release.

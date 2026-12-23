@@ -12,10 +12,10 @@ import torch
 
 from e2e_devkit.common.artifact_io import write_text_atomic
 from e2e_devkit.common.timing import NO_TIMING, StageTimer
-from e2e_devkit.evaluation.closed_loop.segments import (
+from e2e_devkit.evaluation.closed_loop.summary import Route
+from e2e_devkit.evaluation.evaluators.batched_replay.segments import (
     gt_speed_ticks,
 )
-from e2e_devkit.evaluation.closed_loop.summary import Route
 from e2e_devkit.geometry.angles import cos_sin_to_yaw, xy_yaw_to_xy_cos_sin
 from e2e_devkit.geometry.arrays import float64
 from e2e_devkit.sim.batched.simulator import TERMINATIONS

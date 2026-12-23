@@ -216,6 +216,64 @@ def live_scenes(
     return scenes_out
 
 
+def executed_scene(
+    reference: T4Scene, served: np.ndarray, live: LiveEgo, teleported: np.ndarray
+) -> T4Scene:
+    """Represent the ticks actually observed, including skipped and repeated source frames.
+
+    Served objects occupy their sampled positions at the simulator tick. The input
+    snapshots retain the original measurement ages. The terminal state has no
+    corresponding observed frame and stays in the simulator facts. The actual sensor
+    windows, including any perturbations, belong to the individual planning decisions.
+    """
+    if not len(served):
+        raise ValueError("no observed execution ticks")
+    start = int(reference.timestamps_ns[0])
+    period = s_to_ns(live.dt)
+    frames = []
+    for index, source in enumerate(served):
+        frame = reference.frame_at(int(source))
+        stamp = start + index * period
+        offset = stamp - frame.timestamp_ns
+        frames.append(
+            replace(
+                frame,
+                timestamp_ns=stamp,
+                frame_index=index,
+                annotations=None
+                if frame.annotations is None
+                else replace(frame.annotations, timestamp_ns=stamp),
+                traffic_lights=_retime(frame.traffic_lights, offset),
+                route=_retime(frame.route, offset),
+                lidar=None,
+                cameras=None,
+                model_data=None,
+            )
+        )
+    timeline = T4Scene.from_frames(reference.scene_metadata, frames[:1], frames[1:])
+    ((anchored, ego),) = _around_live_egos([timeline], live, 0)
+    # A jump back to the recorded pose is not an acceleration.
+    unknown = np.r_[True, teleported[:-1]]
+    accelerations = np.ma.array(
+        ego.accelerations_3d, mask=np.broadcast_to(unknown[:, None], (len(served), 3))
+    )
+    return replace(
+        anchored,
+        ego=replace(
+            ego,
+            accelerations_3d=accelerations,
+            turn_indicator_timestamps_ns=timeline.timestamps_ns,
+        ),
+    )
+
+
+def _retime(value, offset):
+    """Keep a sample's age when its source frame is served at another tick."""
+    if not offset or value is None or value.timestamp_ns is None:
+        return value
+    return replace(value, timestamp_ns=value.timestamp_ns + offset)
+
+
 def labelled_scenes(scenes: Sequence[T4Scene], live: LiveEgo) -> list[T4Scene]:
     """Place each Scene's recorded rows, its history and its future, in the frame of its row of `live` at the Scene's current row, and replace its ego by that row of `live`.
 
@@ -343,7 +401,11 @@ def _live_motion(
     heading = yaw_to_cos_sin(float64(poses[..., 2]))
     speed, rate = torch.as_tensor(live.speed), torch.as_tensor(live.yaw_rate)
     sensed = torch.arange(speed.shape[1]) <= current
-    driven = body_acceleration(speed, rate, live.dt)
+    driven = (
+        body_acceleration(speed, rate, live.dt)
+        if speed.shape[1] > 1
+        else speed.new_zeros((*speed.shape, 2))
+    )
     acceleration = torch.where(
         sensed[:, None], lagged(driven, torch.as_tensor(live.accel_lag_s), live.dt), driven
     )

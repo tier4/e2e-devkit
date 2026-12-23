@@ -1081,16 +1081,19 @@ def test_a_batch_whose_rollout_raises_fails_only_the_bad_row(tmp_path, monkeypat
     """
     from e2e_devkit.evaluation.closed_loop import job as closed_loop_job
     from e2e_devkit.evaluation.closed_loop import rollout
+    from e2e_devkit.evaluation.recording import EvaluationRunReader
+    from e2e_devkit.evaluation.runner import EvaluationRunner
     from tests.fixtures.closed_loop import closed_loop_listing
 
     listing = tmp_path / "list.json"
     closed_loop_listing(tmp_path, 5).write(listing)
     config = {
+        "recording": "facts",
         "input": {"data_list": str(listing)},
         "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
         "simulator": {"goal_reach_m": 0.5, "episode_s": 0.4},
     }
-    source = closed_loop_job.build_job(config, "cpu")[0]
+    source, rules = closed_loop_job.build_job(config, "cpu")
     rows = source.rows(0, 1)
     bad = rows[2]
     real = rollout.roll_out_scenes
@@ -1110,6 +1113,15 @@ def test_a_batch_whose_rollout_raises_fails_only_the_bad_row(tmp_path, monkeypat
     done = [job.entry.route_id for batch in batches for job in batch.jobs]
     assert sorted(done) == sorted(row.token for row in rows if row is not bad)
     assert sizes[0] == 5 and len(sizes) > 2
+
+    output = tmp_path / "results"
+    closed_loop_job.run_rank(source, rules, output, 0, 1)
+    report = EvaluationRunner(
+        {"health": {"type": "simulation_health"}, "replay": {"type": "batched_replay"}}
+    ).evaluate(EvaluationRunReader(output / "recording/run.json"))
+    assert report["summary"]["health"]["aggregate"]["error_codes"] == {"rollout": 1}
+    assert report["summary"]["replay"]["scored"] == 4
+    assert report["summary"]["replay"]["unavailable"] == 1
 
 
 def test_interval_uses_actual_range_grid_and_an_exclusive_stop(tmp_path):
@@ -1281,3 +1293,102 @@ def test_a_non_finite_plan_is_a_failure_not_a_goal(tmp_path, monkeypatch):
     assert not [job for batch in batches for job in batch.jobs]
     assert sorted(route for route, _ in failures) == sorted(row.token for row in source.rows(0, 1))
     assert all("plan poses" in error for _, error in failures), failures
+
+
+@pytest.mark.parametrize("ranks", [1, 2])
+def test_replay_recording_matches_live_segments(tmp_path, ranks):
+    """The optional run reproduces the report metrics across ranks."""
+    from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
+    from e2e_devkit.evaluation.recording import EvaluationRunReader
+    from e2e_devkit.evaluation.runner import EvaluationRunner
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing = tmp_path / "list.json"
+    closed_loop_listing(tmp_path, 3).write(listing)
+    config = {
+        "input": {"data_list": str(listing)},
+        "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
+        "simulator": {"replan_steps": 1, "goal_reach_m": 0.5, "episode_s": 0.4},
+        "recording": "facts",
+    }
+    output = tmp_path / "merged"
+    paths = [output] if ranks == 1 else [tmp_path / f"rank{i}" for i in range(ranks)]
+    for rank, path in enumerate(paths):
+        source, rules = build_job(config, "cpu")
+        run_rank(source, rules, path, rank, ranks)
+    merge_ranks(paths, output)
+    rows = [json.loads(line) for line in (output / "segments.jsonl").read_text().splitlines()]
+    reader = EvaluationRunReader(output / "recording/run.json")
+    runner = EvaluationRunner(
+        {"replay": {"type": "batched_replay"}, "health": {"type": "simulation_health"}}
+    )
+    results = list(runner.score(reader))
+    assert len(results) == len(rows) == 3
+    for result in results:
+        row = next(item for item in rows if item["route"] == result.case_id)
+        assert not result.errors
+        assert result.evaluators["health"].passed
+        assert result.evaluators["replay"].metrics["progress_m"] == row["progress_m"]
+        segment = result.evaluators["replay"].diagnostics["segment"]
+        assert json.dumps(segment) == json.dumps({key: row[key] for key in segment})
+
+    report = runner.evaluate(reader, tag_groups=["perception_mode"])
+    assert report["summary"]["replay"]["scored"] == 3
+    assert report["summary"]["health"]["aggregate"]["completed"] == 3
+    assert "perception_mode:reproducer" in report["groups"]
+    with pytest.raises(FileExistsError, match="fresh output"):
+        run_rank(source, rules, output, 0, 1)
+    assert len(list(reader)) == 3
+
+
+@pytest.mark.parametrize("ranks", [1, 2])
+def test_full_recording_keeps_actual_planner_inputs_and_execution(tmp_path, ranks):
+    """Replay simulated decisions and trajectories at different cadences through the public reader."""
+    from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
+    from e2e_devkit.evaluation.recording import EvaluationRunReader
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing = tmp_path / "list.json"
+    closed_loop_listing(tmp_path, 2).write(listing)
+    config = {
+        "input": {"data_list": str(listing)},
+        "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
+        "simulator": {"replan_steps": 2, "goal_reach_m": 0.1, "episode_s": 0.6},
+        "recording": "full",
+    }
+    output = tmp_path / "job"
+    paths = [output] if ranks == 1 else [tmp_path / f"rank{i}" for i in range(ranks)]
+    for rank, path in enumerate(paths):
+        source, rules = build_job(config, "cpu")
+        run_rank(source, rules, path, rank, ranks)
+    merge_ranks(paths, output)
+    cases = list(EvaluationRunReader(output / "recording/run.json"))
+    assert len(cases) == 2
+    for case in cases:
+        assert case.status == "completed"
+        assert not case.errors
+        assert case.control_outputs is None
+        assert case.reference_scene is not None
+        execution = case.executed_scene
+        assert execution.scene_metadata.scene_id == case.planning_outputs.meta.scene_id
+        facts = case.simulation_context.facts
+        ticks = int(facts["ticks"])
+        assert len(execution.timestamps_ns) == ticks
+        assert ticks > 2
+        np.testing.assert_array_equal(
+            execution.timestamps_ns[::2],
+            [plan.timestamp_ns for plan in case.planning_outputs.outputs],
+        )
+        np.testing.assert_array_equal(execution.annotations.timestamps_ns, execution.timestamps_ns)
+        assert np.all(np.diff(execution.timestamps_ns) == round(facts["dt_s"] * 1e9))
+        assert len(case.planning_scenes) == len(case.planning_outputs.outputs) < ticks
+        errors = {}
+        snapshots = case.observations(errors)
+        assert not errors
+        for plan in case.planning_outputs.outputs:
+            scene = snapshots[plan.timestamp_ns]
+            assert plan.timestamp_ns == scene.timestamps_ns[-1]
+            assert plan.timestamp_ns in execution.timestamps_ns
+        np.testing.assert_allclose(
+            execution.ego.longitudinal_speeds, facts["speed"][:ticks], atol=1e-5
+        )
