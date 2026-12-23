@@ -184,6 +184,25 @@ def test_unknown_rows_leave_no_keeping_only_where_they_could_change_it(
     assert result.undecided == ("unknown_indicator" if keeping is None else None)
 
 
+def test_an_indicator_without_a_known_row_has_no_keeping_however_long_the_run():
+    # All off and all on both score 0 here; on until the move is done would score 1.
+    result = _keeping(np.full(120, UNKNOWN))
+    assert (result.keeping, result.undecided) == (None, "unknown_indicator")
+
+
+def test_a_move_not_done_has_no_keeping_unless_the_wrong_side_makes_it_zero():
+    indicator = _indicator(range(10, 50))
+    for unknown in ([], [30]):
+        indicator[unknown] = UNKNOWN
+        result = _keeping(indicator, done_row=None)
+        assert (result.keeping, result.undecided) == (None, "not_done")
+        assert (result.off, result.off_delay_s) == (None, None)
+    never = _keeping(_indicator([]), done_row=None)
+    assert (never.keeping, never.undecided) == (None, "not_done")
+    indicator[40] = RIGHT
+    assert _keeping(indicator, done_row=None).keeping == 0.0
+
+
 def test_never_on_before_the_move_is_done_has_no_keeping_points():
     result = _keeping(_indicator(range(61, 80)))
     assert (result.keeping, result.on_share, result.off) == (0.0, None, None)

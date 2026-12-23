@@ -268,6 +268,14 @@ def test_a_run_that_cannot_show_its_move_says_why():
     assert "no stop to pull out from" in _diag(moving)["undecided_reason"]
 
 
+def test_a_lane_change_not_done_on_the_rows_judged_has_no_keeping():
+    result = _judge(_lane_change_run(slice(20, 50)), "lane_change", side="left", window_rows=58)
+    keeping = _diag(result)["keeping"]
+    assert _diag(result)["done"] is False and result.metrics["timing_score"] == 1.0
+    assert (result.metrics["keeping_score"], keeping["undecided"]) == (None, "not_done")
+    assert keeping["undecided_reason"] == "the lane change is not done on the rows judged"
+
+
 def test_masked_and_missing_indicators_are_unknown_not_off():
     run = _lane_change_run(slice(0, 69))
 
@@ -276,15 +284,13 @@ def test_masked_and_missing_indicators_are_unknown_not_off():
         return _judge(replace(run, ego=ego), "lane_change", side="left")
 
     masked = np.ma.masked_array(run.ego.turn_indicators, mask=np.arange(91) < 40)
-    # On since row 40 or before, the masked signal is kept either way.
-    for turns, on_row, keeping in ((masked, 40, 1.0), (None, None, None)):
+    for turns, on_row in ((masked, 40), (None, None)):
         result = judged(turns)
         timing = _diag(result)["timing"]
         assert (timing["undecided"], timing["on_row"]) == ("unknown_indicator", on_row)
         assert "could change the score" in timing["undecided_reason"]
-        assert result.metrics["timing_score"] is None
-        assert result.metrics["keeping_score"] == keeping
-    assert _diag(result)["keeping"]["undecided"] == "unknown_indicator"
+        assert result.metrics["timing_score"] is None and result.metrics["keeping_score"] is None
+        assert _diag(result)["keeping"]["undecided"] == "unknown_indicator"
 
 
 def test_every_threshold_of_the_configuration_is_used():
@@ -348,7 +354,7 @@ def test_aggregate_means_each_score_over_its_episodes_and_counts_the_undecided()
     missing = replace(missing, ego=replace(missing.ego, turn_indicators=None))
     unknown = _judge(missing, "lane_change", side="left")  # neither score, counted once
     result = evaluator.aggregate([late, full, none, on, short, unknown])
-    assert (result["num_episodes"], result["num_timed"], result["num_kept"]) == (6, 3, 3)
+    assert (result["num_episodes"], result["num_timed"], result["num_keeping"]) == (6, 3, 3)
     mean = (late.metrics["timing_score"] + 2.0) / 3
     assert result["mean_timing_score"] == pytest.approx(mean)
     assert result["mean_keeping_score"] == 1.0

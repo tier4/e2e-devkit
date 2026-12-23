@@ -1,7 +1,7 @@
 # Offline closed-loop use of the turn indicator in one executed episode: was it on early enough
 # before the case's move, and on for the time it should be? Required evidence: the executed
-# Scene (ego poses, an EgoShape, the ego's turn indicator, the map and, for a lane change or an avoidance, the route
-# on its first row) and a TurnIndicatorOnReference in references["turn_indicator_on"]: the
+# Scene (ego poses, an EgoShape, the ego's turn indicator, the map and, for a lane change or an
+# avoidance, the route on its first row) and a TurnIndicatorOnReference in references["turn_indicator_on"]: the
 # move (lane_change, avoidance or pull_out), a lane change's side, the recorded (human)
 # drive's poses (an avoidance's side is where it went out to) and the case window.
 # `t4e2e evaluate-executed-scenes` builds it from the case tags.
@@ -18,7 +18,8 @@
 #   furthest shift; a pull-out: moved_m toward the road) with the indicator on, times the
 #   switch-off (1 up to off_full_s after that end, 0 from off_zero_s). Direction: 0 with the
 #   other side or the hazard lights (an avoidance's signal back, once out of the lane, is off),
-#   else 1. None when the run ends too soon to tell the switch-off.
+#   else 1. None, unless it is 0 already, when the move is not done by the run's or the window's
+#   end, or the indicator is still on there less than off_zero_s after the move.
 # The open-loop turn_indicator compares one predicted value instead.
 evaluators:
   turn_indicator_on:
