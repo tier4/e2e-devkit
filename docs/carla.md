@@ -10,10 +10,10 @@ Install the Devkit `carla` extra into the policy environment. Install ACS and
 CARLA in a separate environment using the
 [ACS quick start](https://autowarefoundation.github.io/autoware_carla_scenario/latest/quickstart/).
 Install the ACS `map` extra to export the policy's map resource.
-Use an [ACS build](https://github.com/autowarefoundation/autoware_carla_scenario/pull/3265)
-and [driver-interface build](https://github.com/hakuturu583/carla_driver_interface/pull/30)
-that support `CarlaVehicleService.drive_carla`. The runner enables this
-endpoint in both modes. ACS sends a live T4Scene and reads the requested
+Use [ACS with CARLA protocol support](https://github.com/autowarefoundation/autoware_carla_scenario/pull/3265).
+The `carla` extra installs [`carla-driver-interface>=2.11.0,<3`](https://pypi.org/project/carla-driver-interface/2.11.0/).
+Both modes use `CarlaVehicleService.drive_carla`.
+ACS sends a live T4Scene and reads the requested
 decisions in one reply. The processes share the job's output directory for
 the map resource ACS exports there.
 
