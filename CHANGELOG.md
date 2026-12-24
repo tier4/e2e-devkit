@@ -4,6 +4,10 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
+  longitudinal controller does with the node's trajectory. It used to command about half the
+  acceleration and braking, so launches lagged and stops were weak: results from earlier versions
+  are not comparable.
 - `viz.render.chart` draws charts in the look of the rendered frames: small multiples of lines
   (`render_line_panels`) and labelled rows of dots against reference lines (`render_dot_rows`).
 - `t4e2e closed-loop-report --margin-chart PATH` draws each margin case's runs against their line,
