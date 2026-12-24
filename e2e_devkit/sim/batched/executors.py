@@ -234,10 +234,10 @@ class PurePursuitExecutor:
 
     The length covered is, with `longitudinal="first_step"`, the plan's step to its next pose (a
     plan made earlier is followed at its own pace), reached through a first-order lag of
-    `accel_lag_s` on the acceleration. With `longitudinal="autoware"` it is that of Autoware's
-    planner node, stop point fixer and PID controller (`sim.batched.longitudinal`), which read the
-    speed `controller_speed_lag_s` late and, with `accel_lag_s`, drive the car through a lagged
-    acceleration. They have their packages' default parameters, not a vehicle's.
+    `accel_lag_s` on the acceleration. With `longitudinal="autoware"` it is that of the e2e
+    planner node, Autoware's stop point fixer and PID controller (`sim.batched.longitudinal`), which
+    read the speed `controller_speed_lag_s` late and, with `accel_lag_s`, drive the car through a
+    lagged acceleration. They have their packages' default parameters, not a vehicle's.
 
     The `"autoware"` longitudinal is a reference executor, not a fast one: one Python
     `AutowareLongitudinal` per row, stepped in a loop over the rows with a host copy of the followed

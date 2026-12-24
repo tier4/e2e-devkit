@@ -11,13 +11,14 @@ The e2e planner node publishes each plan point at the mean speed of that and the
 pose at the first point's speed and acceleration. When the node's force stop fires, the last
 moving point's acceleration is thus minus its whole speed over ``dt``: -3 m/s^2 or stronger at
 0.1 s steps. The controller reads it, so it affects where the ego stops. ``published_plans`` has
-no force stop, so ``AutowareControlExecutor`` never sees that value.
+no force stop, so ``AutowareControlExecutor`` never gets one.
 
-The parameters are the packages' defaults in ``pilot_auto_planning`` and ``pilot_auto_control``, none
-a vehicle's. A vehicle whose parameters differ, for example without velocity look-ahead feedback, is
-not modelled: simulate it with ``AutowareControlExecutor``, which reads its parameter files.
+The parameters are the packages' defaults in ``pilot_auto_planning`` (compared at commit a5340ece) and
+``pilot_auto_control`` (at 3859277d), none a vehicle's. A vehicle whose parameters differ, for
+example without velocity look-ahead feedback, is not modelled: simulate it with
+``AutowareControlExecutor``, which reads its parameter files.
 
-The longitudinal controller (``autoware_pid_longitudinal_controller``, package parameters) runs
+The longitudinal controller (``autoware_pid_longitudinal_controller``) runs
 every ``dt / CONTROL_CYCLES`` seconds. It leaves STOPPED once the first zero-speed point is over
 ``DEPART_STOP_DIST_M`` away. In DRIVE it commands half the low-passed error to the speed at the
 point ``max(v, 0.1) x LOOKAHEAD_S`` beyond its delay-compensated target plus half the trajectory's

@@ -88,11 +88,7 @@ def _drive(executor: PurePursuitExecutor, speed: float, steps: int, offset: floa
     ],
 )
 def test_the_plant_follows_the_reference_replay_on_fixed_inputs(case, speed, params) -> None:
-    """Pose and speed of every tick match the golden file to 1e-8, its precision.
-
-    The file holds the reference `advance`'s drives, except in the Autoware case: that one is this
-    model's own drive, so it only shows that the model has not changed.
-    """
+    """Pose and speed of every tick match the golden file to 1e-8, its precision."""
     executor = PurePursuitExecutor(VEHICLE, **params)
     got = _drive(executor, speed, len(GOLDEN[case]))
     want = np.array(GOLDEN[case])[:, [0, 1, 2, 3, 4]]
