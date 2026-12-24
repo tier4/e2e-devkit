@@ -78,11 +78,6 @@ def ego_frame_box(shape: torch.Tensor) -> EgoBox:
     return EgoBox(shape, pose, offset, length, width, box_corners(pose, offset, length, width))
 
 
-def border_box_width(width: torch.Tensor, ego_body_width_m: float | None) -> torch.Tensor:
-    """Return the widths of the ego boxes whose border distance is measured: `ego_body_width_m`, or the box `width` without one."""
-    return width if ego_body_width_m is None else torch.full_like(width, ego_body_width_m)
-
-
 def agent_boxes(agents: torch.Tensor, sizes: torch.Tensor) -> torch.Tensor:
     """Return the corners `(B, N, 4, 2)` of the agent boxes posed `(B, N, 4)` `[x, y, cos, sin]` with `sizes` `(B, N, 2)` `[width, length]`.
 
@@ -103,20 +98,10 @@ class Clearances:
     `MIN_BOX_SIDE_M` are widened to it. The borders are the `borders` nearest each ego; it raises when
     a border past that cutoff could be within `border_margin_m`, the largest border distance its
     caller judges.
-
-    Agent clearances are measured from the whole ego box, side mirrors included. With
-    `ego_body_width_m`, border distances are measured from a box of that width instead: the mirrors
-    pass above a kerb.
     """
 
-    def __init__(
-        self,
-        borders: BatchBorders,
-        border_margin_m: float,
-        ego_body_width_m: float | None = None,
-    ) -> None:
+    def __init__(self, borders: BatchBorders, border_margin_m: float) -> None:
         """Start with no ticks recorded."""
-        self.ego_body_width_m = ego_body_width_m
         self.borders = borders
         self.border_margin_m = border_margin_m
         self.record: dict[str, list[torch.Tensor]] = {
@@ -153,7 +138,7 @@ class Clearances:
                 origin[rows],
                 offset[rows],
                 length[rows],
-                border_box_width(width[rows], self.ego_body_width_m),
+                width[rows],
                 borders.to(shape.dtype),
                 polylines,
             )[:, 0]

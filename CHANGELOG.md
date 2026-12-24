@@ -8,9 +8,6 @@ What users of the devkit will notice in each release, newest first.
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions
   are not comparable.
-- A closed-loop job takes `ego_body_width_m`, the ego's width without its side mirrors. With it,
-  road-border distances are measured from the body, and collisions still from the whole ego box.
-  Without it nothing changes.
 - Mining's `border_margin_m` defaults to 0 m instead of 0.1 m: a route's road-border offence, and with
   it the pseudo MpD, starts when the ego crosses the border, and a repaired label is refused as
   `label_near_border` only when it crosses one.

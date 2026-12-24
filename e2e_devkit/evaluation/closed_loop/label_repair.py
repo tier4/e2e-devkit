@@ -37,7 +37,7 @@ from e2e_devkit.geometry.polylines import interpolate_at_frames
 from e2e_devkit.geometry.segments import nearest_segment
 from e2e_devkit.geometry.transforms import pose_to_local, pose_to_world
 from e2e_devkit.maps.batch_borders import SAME_LEVEL_GRADE, SAME_LEVEL_M, BatchBorders
-from e2e_devkit.sim.batched.metrics import agent_boxes, border_box_width, ego_frame_box
+from e2e_devkit.sim.batched.metrics import agent_boxes, ego_frame_box
 from e2e_devkit.sim.batched.poses import EGO_YAW_RATE_INDEX
 from e2e_devkit.sim.batched.scene_episodes import SceneEpisode, build_scene_episode
 from e2e_devkit.sim.kinematics import steering_angle
@@ -127,16 +127,14 @@ def repair_labels(
     steps: int,
     dt: float,
     device: torch.device,
-    ego_body_width_m: float | None,
 ) -> tuple[list[dict[str, Any]], list[T4Scene]]:
     """The records ``mined`` of a rollout with each credited frame's label decision, and the Scenes.
 
     ``results`` are the rollout of ``episodes`` (with the ego history records) under
     ``perturbations``; each episode is read from its recording in ``stored``. Each credited entry
     gets ``label``, one of ``LABEL_DECISIONS``, decided under ``rules`` and ``label_rules`` for a
-    label of ``steps`` frames, its road-border distance measured as the rollout's, from a box
-    ``ego_body_width_m`` wide or from the recorded ego box without one. The second value is the
-    training Scenes of the kept frames in record order; each kept entry names its own as ``scene_id``.
+    label of ``steps`` frames. The second value is the training Scenes of the kept frames in
+    record order; each kept entry names its own as ``scene_id``.
     """
     picks = [
         (index, slot, entry["tick"], entry["frame"])
@@ -177,7 +175,6 @@ def repair_labels(
             dt,
             sources,
             offsets[0],
-            ego_body_width_m,
         )
         decision[repaired] = verdict.cpu()
         kept = torch.nonzero(verdict == 0).flatten()
@@ -380,7 +377,6 @@ def _judged(
     dt: float,
     sources: Sequence[SceneEpisode],
     source: torch.Tensor,
-    ego_body_width_m: float | None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """The repaired labels `(C, T, 6)` `[x, y, cos, sin, speed, yaw_rate]`
 
@@ -413,7 +409,6 @@ def _judged(
             label_rules,
             join,
             borders,
-            ego_body_width_m,
         )
         for chunk in (
             slice(start, start + REPAIR_CHUNK) for start in range(0, len(live), REPAIR_CHUNK)
@@ -432,7 +427,6 @@ def _judged_chunk(
     label_rules: LabelRules,
     join: FrenetJoin,
     borders: BatchBorders,
-    ego_body_width_m: float | None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """``_judged`` for one chunk of credited frames.
 
@@ -464,14 +458,13 @@ def _judged_chunk(
     )
     world = pose_to_world(label[..., :4], live[:, None])
     reach = ego_box_reach(recorded["ego_shape"]) + rules.border_margin_m
-    border_width = border_box_width(width, ego_body_width_m)
     border = torch.full((len(label),), torch.inf, dtype=label.dtype, device=label.device)
     for first in range(0, label.shape[1], BORDER_STEPS):
         portion = world[:, first : first + BORDER_STEPS]
         polylines, valid = borders.near(source, portion[:, 0], portion[..., :2], reach)
         local = pose_to_local(portion, portion[:, :1])
         distance = box_border_distance(
-            local, offset, length, border_width, polylines.to(label.dtype), valid
+            local, offset, length, width, polylines.to(label.dtype), valid
         )
         border = torch.minimum(border, distance.amin(1))
     decision = torch.zeros(len(label), dtype=torch.long, device=label.device)

@@ -34,7 +34,7 @@ from e2e_devkit.common.launch import (
     write_rank_record,
 )
 from e2e_devkit.common.timing import NO_TIMING, StageTimer
-from e2e_devkit.common.validation import require_float, require_int, require_mapping, require_rank
+from e2e_devkit.common.validation import require_int, require_mapping, require_rank
 from e2e_devkit.data.t4.datalists import (
     AnchorDataList,
     RangeDataList,
@@ -79,7 +79,6 @@ CONFIG_KEYS = frozenset(
         "perturbations",
         "pass_conditions",
         "mining",
-        "ego_body_width_m",
     }
 )
 
@@ -567,11 +566,6 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
             ),
             scope=scope,
             mining=MiningRules.read(config["mining"]) if "mining" in config else None,
-            ego_body_width_m=(
-                require_float(config["ego_body_width_m"], "ego_body_width_m", minimum=0.0)
-                if "ego_body_width_m" in config
-                else None
-            ),
         ),
         rules,
     )

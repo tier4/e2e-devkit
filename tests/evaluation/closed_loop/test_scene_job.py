@@ -317,36 +317,6 @@ def test_rows_of_one_batch_run_as_they_run_alone(tmp_path):
         torch.testing.assert_close(batch["pose"][row], alone["pose"][0])
 
 
-def test_a_jobs_body_width_is_recorded_and_never_wider_than_the_ego_box(tmp_path):
-    pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
-    from e2e_devkit.evaluation.closed_loop.job import build_job
-    from tests.fixtures.closed_loop import closed_loop_listing
-
-    listing = tmp_path / "list.json"
-    closed_loop_listing(tmp_path, 1).write(listing)
-    config = {
-        "input": {"data_list": str(listing)},
-        "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
-        "simulator": {"episode_s": 0.4},
-    }
-    source, _ = build_job({**config, "ego_body_width_m": 1.7}, "cpu")
-    assert source.scope["ego_body_width_m"] == source.ego_body_width_m == 1.7
-    with pytest.raises(ValueError, match="ego_body_width_m"):
-        build_job({**config, "ego_body_width_m": "narrow"}, "cpu")
-
-    _, stored, episode, _ = _roll_out(tmp_path / "scene")
-    stored.close()
-    with pytest.raises(ValueError, match="is not within the Scene's ego box"):
-        roll_out_scenes(
-            forward_driver(),
-            [episode],
-            CLOCK,
-            torch.device("cpu"),
-            history_frames=HISTORY,
-            ego_body_width_m=float(episode.ego_shape[2]) + 0.1,
-        )
-
-
 def test_a_data_list_is_evaluated_and_merged_into_one_report(tmp_path):
     pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
     from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
