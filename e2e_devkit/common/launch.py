@@ -180,8 +180,8 @@ class LocalDistributedLauncher:
     """Run `command` once per rank with `RANK`, `WORLD_SIZE` and `LOCAL_RANK` set.
 
     When `devices` is given, rank r sees only `devices[r]` (`CUDA_VISIBLE_DEVICES`); a device
-    listed k times runs k ranks. Every rank is pinned to its `cpu_share`, so `usable_cpus()` in a
-    rank is its share of the job's CPUs. After every rank succeeded, `merge()` runs. Rank logs and
+    listed k times runs k ranks. Every rank is pinned to its CPUs (`rank_cpus`), so `usable_cpus()`
+    in a rank counts those. After every rank succeeded, `merge()` runs. Rank logs and
     the final status are under `output_dir/orchestration`.
     """
 
@@ -225,6 +225,20 @@ class LocalDistributedLauncher:
         write_json_atomic(status_dir / "run.json", result.as_dict())
         return result
 
+    def rank_cpus(self, rank: int) -> set[int]:
+        """The CPUs `rank` runs on: its `cpu_share`, and those of the ranks sharing its device.
+
+        Ranks on one device take turns on it and rarely need their CPUs at the same time, so each
+        uses the CPUs the others leave idle.
+        """
+        device = None if self.devices is None else self.devices[rank]
+        sharing = [
+            other
+            for other in range(self.world_size)
+            if other == rank or (self.devices is not None and self.devices[other] == device)
+        ]
+        return set().union(*(cpu_share(other, self.world_size) for other in sharing))
+
     def _environment(self, rank: int) -> dict[str, str]:
         environment = {
             "RANK": str(rank),
@@ -239,7 +253,7 @@ class LocalDistributedLauncher:
         log_path = self.output_dir / "orchestration" / f"rank-{rank}.log"
         started, clock = datetime.now(timezone.utc).isoformat(), time.monotonic()
         returncode, error = None, None
-        cpus = cpu_share(rank, self.world_size)
+        cpus = self.rank_cpus(rank)
         # The rank inherits the CPU affinity of the thread that starts it. Setting it on this
         # (pool) thread, not in a `preexec_fn`, keeps the child from running Python between
         # fork and exec, which can deadlock in a threaded parent.

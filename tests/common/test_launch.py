@@ -100,6 +100,19 @@ def test_ranks_get_disjoint_shares_of_the_allowed_cpus(monkeypatch):
     assert [cpu_share(rank, 9) for rank in (0, 8)] == [{2}, {3}]  # more ranks than CPUs share
 
 
+def test_ranks_on_one_device_pool_their_cpus(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("os.sched_getaffinity", lambda pid: set(range(8)))
+
+    def cpus(devices):
+        launcher = LocalDistributedLauncher(tmp_path, world_size=4, devices=devices)
+        return [launcher.rank_cpus(rank) for rank in range(4)]
+
+    apart = [{0, 1}, {2, 3}, {4, 5}, {6, 7}]
+    assert cpus(None) == cpus(["0", "1", "2", "3"]) == apart
+    assert cpus(["0", "1", "0", "1"]) == [{0, 1, 4, 5}, {2, 3, 6, 7}] * 2
+    assert cpus(["0"] * 4) == [set(range(8))] * 4
+
+
 @pytest.mark.skipif(len(os.sched_getaffinity(0)) < 2, reason="needs two CPUs to split")
 def test_every_launched_rank_runs_on_its_share_of_the_cpus(tmp_path: Path):
     (tmp_path / "out").mkdir()
