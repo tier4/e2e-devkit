@@ -45,7 +45,7 @@ goes, conventions, tests, and the commands to run. Read "Where code goes" before
   breaking change, as in `feat(sim)!: ...`.
 - If users will notice the change, add a line to [CHANGELOG.md](CHANGELOG.md) under "Unreleased".
 - Say what changed, why, and how you checked it. List anything you could not run, such as GPU tests.
-- If a metric or simulator result changes, show the values before and after on public or generated
+- If a metric or simulator result can change, show the values before and after on public or generated
   data. Never post results from private data, not even a score difference.
 - The `ci` check must pass. [CI and releases](docs/ci.md) explains what it runs.
 

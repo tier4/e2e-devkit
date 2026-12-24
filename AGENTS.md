@@ -133,11 +133,15 @@ Everything here is public, including commits, branches, issues, PR descriptions,
 attached images. This holds for people and coding agents.
 
 - **Never post results from private data**: scores, score differences, case counts, plots or logs.
-  Compare on private data where it is internal, and post the numbers only there. In the PR, use the
-  CARLA recording [CI downloads](docs/ci.md#test-data-and-gpu-coverage) or generated scenes.
-- **Never post private details**: recordings and their IDs, camera images, maps, vehicle names,
-  internal paths, host names, links to internal pages, or personal details.
-- Read the text of a commit, PR or comment for these before you post it. If you are not sure that
+  Compare on private data where it is internal, and post the numbers only there. Timings are fine
+  if you say only that the data is private.
+- **In the PR, use public or generated data**: the CARLA recording
+  [CI downloads](docs/ci.md#test-data-and-gpu-coverage) or scenes from
+  [`tests/fixtures/scene.py`](tests/fixtures/scene.py). If neither shows the change, add a generated
+  scene or a test that does, and say so.
+- **Never post private details**: recordings and their IDs, camera images or maps from private
+  recordings, vehicle names, internal paths, host names, links to internal pages, or personal details.
+- Read the diff and the text of a commit, PR or comment for these before you post it. If you are not sure that
   something is public, leave it out and ask.
 
 ## Before you say it is done
