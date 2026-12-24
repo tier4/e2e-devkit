@@ -62,19 +62,20 @@ and copy.
 
 Profile before you optimise; the slow part is often not where the code suggests.
 
-1. Use a real scene and a real batch size, and warm up first.
+1. Use the CI recording or a generated scene, with a real batch size, and warm up first.
 2. Time each stage with `common.timing.StageTimer`, which synchronises the GPU around each span.
    `t4e2e evaluate-closed-loop --timing` writes these times for a job.
 3. Profile all threads (`py-spy record --threads`). `cProfile` sees only the calling thread.
 4. Check that the results are unchanged, on CPU and GPU, and note the largest difference.
 
-A pull request that changes a hot path has a **Speed** section with:
+A pull request that changes a hot path has a **Speed** section, measured on
+[public or generated data](../AGENTS.md#public-repository-keep-private-data-out) only, with:
 
 - the command, the data, the batch size and the hardware;
 - a table of the stages you touched, before and after, in ms per case;
-- the time of one model inference on the same batch. A stage slower than the model is a bottleneck:
-  fix it or explain it;
+- the time of one model inference on the same batch. An internal model is fine, but do not name it.
+  A stage slower than the model is a bottleneck: fix it or explain it;
 - the largest difference in the results;
 - any per-item Python loop or CPU-only step that remains, and why.
 
-If you have no recordings, GPU or model to measure with, say so in the pull request.
+If you have no GPU or model to measure with, say so in the pull request.
