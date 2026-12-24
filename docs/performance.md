@@ -68,15 +68,14 @@ Profile before you optimise; the slow part is often not where the code suggests.
 3. Profile all threads (`py-spy record --threads`). `cProfile` sees only the calling thread.
 4. Check that the results are unchanged, on CPU and GPU, and note the largest difference.
 
-A pull request that changes a hot path has a **Speed** section with:
+A pull request that changes a hot path has a **Speed** section, measured on
+[public or generated data](../AGENTS.md#public-repository-keep-private-data-out) only, with:
 
-- the command, the batch size, the hardware and the data (timings on private data are
-  fine; say only that it is private);
+- the command, the data, the batch size and the hardware;
 - a table of the stages you touched, before and after, in ms per case;
 - the time of one model inference on the same batch. A stage slower than the model is a bottleneck:
   fix it or explain it;
-- the largest difference in the results, on
-  [public or generated data](../AGENTS.md#public-repository-keep-private-data-out) only;
+- the largest difference in the results;
 - any per-item Python loop or CPU-only step that remains, and why.
 
 If you have no recordings, GPU or model to measure with, say so in the pull request.
