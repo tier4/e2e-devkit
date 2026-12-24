@@ -3,19 +3,18 @@
 It serves `PurePursuitExecutor(longitudinal="autoware")`. `AutowareControlExecutor` does not use it:
 it runs the compiled controllers on `published_plans` (speed, acceleration and wheel angle per
 point) or, behind a plan optimizer, on the speeds and accelerations the optimizer solved. Those are
-not the node's mean speeds and their differences modelled here, so the two executors follow
+not the node's mean speeds with no acceleration modelled here, so the two executors follow
 different trajectories by design.
 
 The e2e planner node publishes each plan point at the mean speed of that and the next
-``NODE_VELOCITY_WINDOW - 1`` steps and the acceleration to the next point's speed, after the ego
-pose at the first point's speed and acceleration.
+``NODE_VELOCITY_WINDOW - 1`` steps, with no acceleration, after the ego pose at the first point's
+speed.
 
 The longitudinal controller (``autoware_pid_longitudinal_controller``, package parameters) runs
 every ``dt / CONTROL_CYCLES`` seconds. It leaves STOPPED once the first zero-speed point is over
 ``DEPART_STOP_DIST_M`` away. In DRIVE it commands half the low-passed error to the speed at the
-point ``max(v, 0.1) x LOOKAHEAD_S`` beyond its delay-compensated target plus half the trajectory's
-acceleration at that point (velocity look-ahead feedback, blend 0.5), clamped and jerk-limited.
-When that point stands, the acceleration is the one at the target.
+point ``max(v, 0.1) x LOOKAHEAD_S`` beyond its delay-compensated target (velocity look-ahead
+feedback, blend 0.5; the other half is the trajectory's acceleration, 0), clamped and jerk-limited.
 
 Between node and controller, the trajectory modifier's stop point fixer
 (``autoware_trajectory_modifier``) replaces a trajectory by a stop at the ego while the ego is no
@@ -48,7 +47,6 @@ DEPART_STOP_DIST_M = 0.5
 DEPART_FROM_STOPPING_M = 1.5
 STOPPING_STOP_DIST_M = 0.5
 STOPPED_ENTRY_MPS = 0.01
-STOPPED_ENTRY_MPS2 = 0.1
 MIN_ACC, MAX_ACC = -5.0, 3.0
 MIN_JERK, MAX_JERK = -5.0, 2.0
 FIXER_SPEED_MPS = 0.25
@@ -56,10 +54,8 @@ FIXER_MIN_DISTANCE_M = 1.0
 FIXER_STOP_S = 0.5
 
 
-def node_trajectory(
-    plan: np.ndarray, moving: bool, dt: float
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return `(arc length, speed, acceleration)` of the trajectory the node publishes for `plan`, ego point first.
+def node_trajectory(plan: np.ndarray, moving: bool, dt: float) -> tuple[np.ndarray, np.ndarray]:
+    """Return `(arc length, speed)` of the trajectory the node publishes for `plan`, ego point first.
 
     `plan` is `[T, >= 2]` in the ego frame at `dt` steps. `moving` (the measured speed is above zero)
     arms the node's force stop: once a smoothed speed falls through ``NODE_STOPPING_THRESHOLD_MPS``
@@ -81,8 +77,7 @@ def node_trajectory(
     if stop:
         step[count - window + 1 :] = 0.0
     arc = np.concatenate(([0.0], np.cumsum(step)))
-    accel = np.append(np.diff(speed) / dt, 0.0)
-    return arc, np.concatenate(([speed[0]], speed)), np.concatenate(([accel[0]], accel))
+    return arc, np.concatenate(([speed[0]], speed))
 
 
 @dataclass
@@ -114,12 +109,12 @@ class AutowareLongitudinal:
     def follow(self, plan: np.ndarray, accel_lag_s: float) -> float:
         """Drive one planning step along `plan` (`[T, >= 2]`, ego frame, `dt` steps) and return the distance covered; `speed` advances too."""
         dt = self.dt
-        arc, speed, accel = node_trajectory(plan, self.measured() > 0.0, dt)
+        arc, speed = node_trajectory(plan, self.measured() > 0.0, dt)
         early = speed[: round(FIXER_STOP_S / dt) + 1]
         if self.measured() <= FIXER_SPEED_MPS and (
             arc[-1] < FIXER_MIN_DISTANCE_M or not (early > FIXER_SPEED_MPS).any()
         ):
-            arc, speed, accel = np.zeros((3, 3))  # the stop point fixer: a stop at the ego
+            arc, speed = np.zeros(3), np.zeros(3)  # the stop point fixer: a stop at the ego
         zero = np.flatnonzero(np.abs(speed) < ZERO_SPEED_MPS)
         stop_at = arc[zero[0]] if len(zero) else arc[-1]
         cycle = dt / CONTROL_CYCLES
@@ -149,14 +144,9 @@ class AutowareLongitudinal:
                 target = covered + (ahead if ahead > 0.01 else 0.0)
                 look = max(abs(measured), 0.1) * LOOKAHEAD_S
                 beyond = np.flatnonzero(arc >= target + look)
-                point = beyond[0] if len(beyond) else -1
-                future, planned = speed[point], accel[point]
-                if future < STOPPED_ENTRY_MPS and planned < STOPPED_ENTRY_MPS2:
-                    planned = np.interp(
-                        target, arc, accel
-                    )  # the stop is ahead: brake as planned here
+                future = speed[beyond[0]] if len(beyond) else speed[-1]
                 self.error = gain * self.error + (1.0 - gain) * (future - measured)
-                raw = LOOKAHEAD_BLEND * self.error / LOOKAHEAD_S + (1.0 - LOOKAHEAD_BLEND) * planned
+                raw = LOOKAHEAD_BLEND * self.error / LOOKAHEAD_S
             # The smooth stop is reduced to its modes' accelerations (weak -0.3, strong -0.5 above
             # 0.5 m/s, -0.8 / -3.4 past the stop point); the time-to-stop and strong-acc fit are
             # not modelled.

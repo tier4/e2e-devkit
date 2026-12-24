@@ -3,7 +3,6 @@
 `pure_pursuit_golden.json` holds, per case, the pose `[x, y, cos, sin]`, speed and curvature of each of the first ticks of a drive that
 the reference `advance` produced: an ego at (10, -5) heading 0.4 rad at 4 m/s (or standing, for the Autoware controller) following, every tick,
 a plan of 30 steps of 0.1 s along a circle of curvature 0.03 + 0.005 k at tick k, accelerating at 0.5 m/s^2 from its speed, expressed in the ego frame.
-The Autoware controller's case is this model's own drive, recorded when it began to add the planned acceleration.
 """
 
 import json
@@ -16,12 +15,6 @@ import torch
 
 from e2e_devkit.geometry.transforms import pose_to_world
 from e2e_devkit.sim.batched.executors import ExecutorSpec, PurePursuitExecutor
-from e2e_devkit.sim.batched.longitudinal import (
-    DELAY_COMPENSATION_S,
-    LOOKAHEAD_S,
-    NODE_VELOCITY_WINDOW,
-    AutowareLongitudinal,
-)
 from tests.fixtures.closed_loop import step_executor
 
 GOLDEN = json.loads((Path(__file__).parent / "pure_pursuit_golden.json").read_text())
@@ -93,26 +86,6 @@ def test_the_plant_follows_the_reference_replay_on_fixed_inputs(case, speed, par
     got = _drive(executor, speed, len(GOLDEN[case]))
     want = np.array(GOLDEN[case])[:, [0, 1, 2, 3, 4]]
     np.testing.assert_allclose(got, want, atol=1e-8)
-
-
-@pytest.mark.parametrize("planned", [1.0, -1.0])
-def test_the_autoware_controller_adds_half_the_planned_acceleration(planned: float) -> None:
-    """Replanned from its own speed at a steady acceleration, the ego settles where the control law puts it.
-
-    The speed the controller reads ahead is the plan's one look-ahead time, one delay compensation and
-    half the node's averaging window later; it commands half that error and half the acceleration.
-    At 20 m/s the speed hardly changes over the look-ahead distance, so distance and time agree.
-    """
-    ahead_s = LOOKAHEAD_S + DELAY_COMPENSATION_S + (NODE_VELOCITY_WINDOW - 2) / 2 * DT
-    t = np.arange(1, 81) * DT
-    ego = AutowareLongitudinal(speed=20.0, accel=0.0, dt=DT)
-    speeds = [ego.speed]
-    for _ in range(40):
-        distance = ego.speed * t + 0.5 * planned * t * t
-        ego.follow(np.stack((distance, np.zeros_like(distance)), -1), accel_lag_s=0.2)
-        speeds.append(ego.speed)
-    settled = (speeds[-1] - speeds[-11]) / (10 * DT)
-    assert settled == pytest.approx(planned * (0.5 * ahead_s + 0.5), rel=0.05)
 
 
 def _ahead(poses: torch.Tensor, offset: float) -> torch.Tensor:
