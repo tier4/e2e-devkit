@@ -31,6 +31,7 @@ from e2e_devkit.evaluation.evaluators.proposal_score.types import (
     MAP_METRICS,
     OBJECT_METRICS,
     ROUTE_METRICS,
+    SIMULATED_METRICS,
     T4NavSimResult,
     T4NavSimScorerConfig,
     required_navsim_metric_names,
@@ -53,8 +54,9 @@ class ProposalScoreEvaluator(EpisodeEvaluator):
     Planning Scenes contain recorded-reference futures, never executed motion.
     Requirements declare the metric-dependent ego/map/annotation evidence and
     horizon, including route/light blocks when selected metrics read them.
-    V2 history comfort uses all supplied aligned history, including zero preceding
-    frames: history_frames=0 declares no minimum, not that history is ignored.
+    The metrics of the simulated plan (``SIMULATED_METRICS``) need the row before the
+    anchor: the simulation starts at the ego's speed between those two poses. V2 history
+    comfort uses all supplied aligned history; the declared minimum does not limit it.
     The open-loop job requests 31 history rows including the anchor
     (``SCORING_WINDOW_HISTORY_FRAMES``), so reports compare.
     Sources may still lack requested evidence: missing components retain NaN,
@@ -106,7 +108,11 @@ class ProposalScoreEvaluator(EpisodeEvaluator):
         return EpisodeEvaluatorRequirements(
             planning_records=PlanningRecordRequirements(
                 previous_interval_ns=s_to_ns(self.config.observation_interval_s),
-                planning_scene=SceneRequirements(fields=frozenset(fields), future_frames=future),
+                planning_scene=SceneRequirements(
+                    fields=frozenset(fields),
+                    history_frames=1 if required & SIMULATED_METRICS else 0,
+                    future_frames=future,
+                ),
                 planner_output=PlannerOutputRequirements(
                     minimum_horizon_ns=self.config.num_steps * s_to_ns(self.config.interval_s)
                 ),

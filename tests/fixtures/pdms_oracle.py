@@ -523,8 +523,8 @@ class OracleScorer:
                 self.config.interval_s,
                 observation_interval=delta_s,
                 initial_velocity=(
-                    ego_speed(previous_scene.current_frame.ego_status),
-                    ego_speed(scene.current_frame.ego_status),
+                    ego_speed(previous_scene),
+                    ego_speed(scene),
                 ),
                 wheel_base=ego_wheel_base(scene),
             )
@@ -564,7 +564,7 @@ def _simulate(poses4: np.ndarray, scene: T4Scene, config: T4NavSimScorerConfig) 
     shape = status.ego_shape
     if shape.wheel_base is None:
         raise ValueError("vehicle simulation requires wheel base")
-    initial_velocity = np.asarray([ego_speed(scene.current_frame.ego_status)], dtype=np.float64)
+    initial_velocity = np.asarray([ego_speed(scene)], dtype=np.float64)
     return simulate_poses(xyh[None], initial_velocity, shape.wheel_base, config.interval_s)[0]
 
 

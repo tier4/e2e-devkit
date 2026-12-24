@@ -55,6 +55,16 @@ MAP_METRICS = frozenset(
     }
 )
 OBJECT_METRICS = frozenset({"no_at_fault_collisions", "time_to_collision_within_bound"})
+#: The metrics of the simulated plan. Its initial speed needs the ego pose before the anchor.
+SIMULATED_METRICS = frozenset(
+    {
+        "no_at_fault_collisions",
+        "drivable_area_compliance",
+        "time_to_collision_within_bound",
+        "history_comfort",
+        "extended_comfort",
+    }
+)
 ROUTE_METRICS = frozenset(
     {"driving_direction_compliance", "lane_keeping", "traffic_light_compliance"}
 )

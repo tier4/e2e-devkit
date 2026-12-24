@@ -203,13 +203,13 @@ def test_requirements_follow_metric_selection_and_ttc_evidence():
             {"ego", "map", "route", "traffic_lights"},
             0,
         ),
-        ("v1", ["history_comfort"], {"ego"}, 0),
-        ("v2", ["history_comfort"], {"ego"}, 0),
+        ("v1", ["history_comfort"], {"ego"}, 1),
+        ("v2", ["history_comfort"], {"ego"}, 1),
         (
             "v2",
             ["score"],
             {"ego", "map", "annotations", "route", "traffic_lights"},
-            0,
+            1,
         ),
     ],
 )
@@ -224,9 +224,9 @@ def test_requirements_include_the_selected_route_light_and_history_evidence(
     assert scene.history_frames == history
 
 
-@pytest.mark.parametrize("history_frames", [0, 1, 2, 5, 10])
+@pytest.mark.parametrize("history_frames", [1, 2, 5, 10])
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
-def test_history_comfort_accepts_short_and_zero_history(history_frames, device):
+def test_history_comfort_accepts_a_short_history(history_frames, device):
     if device == "cuda":
         import torch
 
@@ -244,7 +244,7 @@ def test_history_comfort_accepts_short_and_zero_history(history_frames, device):
         )
     )
     assert scene.current_index == history_frames
-    assert evaluator.episode_requirements.planning_records.planning_scene.history_frames == 0
+    assert evaluator.episode_requirements.planning_records.planning_scene.history_frames == 1
     result = evaluator.evaluate_episode(
         EpisodeEvaluatorInput(planning_records=(replace(current, planning_scene=scene),))
     )

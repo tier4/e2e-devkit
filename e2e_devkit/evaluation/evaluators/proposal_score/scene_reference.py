@@ -5,17 +5,20 @@ from typing import NamedTuple
 import numpy as np
 import torch
 from t4scene import T4Frame, T4Scene
-from t4scene.data.ego import EgoStatus, TurnIndicator
+from t4scene.data.ego import TurnIndicator
 from t4scene.data.objects import BoxObjects
 from t4scene.data.timestamps import validate_timestamp
 
 from e2e_devkit.common.timestamps import GRID_TOLERANCE_NS, s_to_ns
 from e2e_devkit.common.validation import require_float
 from e2e_devkit.data.annotations import window_boxes
+from e2e_devkit.data.scene_boxes import row_values
+from e2e_devkit.data.scene_times import require_grid_times, scene_step_s
 from e2e_devkit.evaluation.evaluators.proposal_score.types import (
     DEFAULT_OBSERVATION_MAX_AGE_S,
 )
 from e2e_devkit.geometry.boxes import ego_box_params
+from e2e_devkit.sim.kinematics import speed_mps
 
 
 def _require_previous_times(
@@ -118,13 +121,30 @@ def indicators_with_current(
     return values.astype(np.int64)
 
 
-def ego_speed(status: EgoStatus | None) -> float:
-    if status is None or status.ego_velocity is None:
-        raise ValueError("ego velocity is required for speed-based evaluation")
-    values = np.ma.asarray(status.ego_velocity)
-    if np.ma.getmaskarray(values).any() or not np.isfinite(values).all():
-        raise ValueError("ego velocity contains unavailable components")
-    return float(np.linalg.norm(values))
+def ego_speed(scene: T4Scene) -> float:
+    """The ego's speed (m/s) over the row interval that ends at the anchor, from its poses.
+
+    A plan starts from the anchor's pose, and a Scene's recorded velocity can lag the poses.
+    """
+    anchor = scene.current_index
+    if anchor < 1:
+        raise ValueError("the ego's speed at the anchor needs the ego pose of the row before it")
+    if scene.ego is None or scene.ego.poses_3d is None:
+        raise ValueError("ego poses are required for speed-based evaluation")
+    rows = slice(anchor - 1, anchor + 1)
+    require_grid_times(
+        scene,
+        scene.ego.odometry_timestamps_ns,
+        start=rows.start,
+        stop=rows.stop,
+        name="the ego's speed at the anchor",
+    )
+    xy, missing = row_values(scene.ego.poses_3d[rows, :2, 3])
+    if missing.any() or (
+        scene.ego.available is not None and not bool(scene.ego.available[rows].all())
+    ):
+        raise ValueError("the ego's speed at the anchor needs a known pose on both of its rows")
+    return float(speed_mps(torch.from_numpy(xy), interval_s=scene_step_s(scene))[-1])
 
 
 def ego_wheel_base(scene: T4Scene) -> float:
