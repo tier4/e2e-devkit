@@ -1,3 +1,5 @@
+<!-- This PR is public. Do not post results, images, names or paths from private data. -->
+
 ## What and why
 
 <!-- What changes, and what problem it solves. Link the issue if there is one. -->
@@ -8,4 +10,4 @@
 
 ## Effect on results and speed
 
-<!-- "None", or: metric values before and after, and the Speed section described in docs/performance.md. -->
+<!-- "None", or: metric values before and after on public or generated data, and the Speed section described in docs/performance.md. -->

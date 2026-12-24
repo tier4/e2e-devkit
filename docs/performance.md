@@ -70,7 +70,7 @@ Profile before you optimise; the slow part is often not where the code suggests.
 
 A pull request that changes a hot path has a **Speed** section with:
 
-- the command, the data, the batch size and the hardware;
+- the command, the batch size, the hardware and the data (if it is private, say only that);
 - a table of the stages you touched, before and after, in ms per case;
 - the time of one model inference on the same batch. A stage slower than the model is a bottleneck:
   fix it or explain it;
