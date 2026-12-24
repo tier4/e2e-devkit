@@ -8,7 +8,14 @@ different trajectories by design.
 
 The e2e planner node publishes each plan point at the mean speed of that and the next
 ``NODE_VELOCITY_WINDOW - 1`` steps and the acceleration to the next point's speed, after the ego
-pose at the first point's speed and acceleration.
+pose at the first point's speed and acceleration. When the node's force stop fires, the last
+moving point's acceleration is thus minus its whole speed over ``dt``: -3 m/s^2 or stronger at
+0.1 s steps. The controller reads it, so it affects where the ego stops. ``published_plans`` has
+no force stop, so ``AutowareControlExecutor`` never sees that value.
+
+The parameters are the packages' defaults in ``pilot_auto_planning`` and ``pilot_auto_control``, none
+a vehicle's. A vehicle whose parameters differ, for example without velocity look-ahead feedback, is
+not modelled: simulate it with ``AutowareControlExecutor``, which reads its parameter files.
 
 The longitudinal controller (``autoware_pid_longitudinal_controller``, package parameters) runs
 every ``dt / CONTROL_CYCLES`` seconds. It leaves STOPPED once the first zero-speed point is over
@@ -87,7 +94,7 @@ def node_trajectory(
 
 @dataclass
 class AutowareLongitudinal:
-    """One ego's longitudinal control state under the deployed stack: the car moves at `speed`; every gate and the feedback read `measured()`, the speed `measured_lag_s` ago."""
+    """One ego's longitudinal control state under Autoware's default parameters: the car moves at `speed`; every gate and the feedback read `measured()`, the speed `measured_lag_s` ago."""
 
     speed: float
     accel: float

@@ -177,10 +177,11 @@ the observation can use it only at its recorded ego pose.
   `base_link_to_rear_axle`. `pure_pursuit` steers to the plan pose `lookahead_s` ahead (default 1 s; `null` takes
   Autoware's distance rule), reaches the commanded curvature `steer_delay_s` late with a `steer_lag_s` lag, and
   covers the plan's next step through an acceleration lag `accel_lag_s` (`longitudinal: first_step`, the default)
-  or under the deployed stack's node, stop point fixer and PID controller (`longitudinal: autoware`, reading the
-  speed `controller_speed_lag_s` late). The simulated ego's speed, steering angle and
-  yaw rate are those its executor reports (`autoware_control`: the vehicle model's). An executor
-  that reports none (`placed`, `pure_pursuit`) gets the kinematic steering
+  or under a model of Autoware's planner node, stop point fixer and PID controller (`longitudinal: autoware`,
+  reading the speed `controller_speed_lag_s` late). That model has the Autoware packages' default parameters and
+  reads no vehicle's: to simulate a specific vehicle, use `autoware_control` with its parameter files.
+  The simulated ego's speed, steering angle and yaw rate are those its executor reports
+  (`autoware_control`: the vehicle model's). An executor that reports none (`placed`, `pure_pursuit`) gets the kinematic steering
   angle, atan(wheel base x yaw rate / speed) of each tick at the speed it started with, within
   +-0.7 rad, the last angle held below 0.5 m/s, and the yaw rate of its pose change; an episode
   starts from the recorded speed and steering history.

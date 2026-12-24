@@ -220,7 +220,7 @@ AUTOWARE_LOOKAHEAD_RATIO, AUTOWARE_LOOKAHEAD_MIN_M, AUTOWARE_LOOKAHEAD_MAX_M = 2
 
 
 class PurePursuitExecutor:
-    """A pure-pursuit car on a kinematic bicycle, after the deployed stack's lateral control and, optionally, its longitudinal control.
+    """A pure-pursuit car on a kinematic bicycle, after Autoware's lateral control and, optionally, its longitudinal control.
 
     Each tick the ego covers a length along the plan and turns by the arc of the pure-pursuit
     curvature `2 y / (x^2 + y^2)` to a look-ahead point of the plan, in the frame of the rear axle
@@ -234,10 +234,10 @@ class PurePursuitExecutor:
 
     The length covered is, with `longitudinal="first_step"`, the plan's step to its next pose (a
     plan made earlier is followed at its own pace), reached through a first-order lag of
-    `accel_lag_s` on the acceleration. With `longitudinal="autoware"` it is that of the deployed
-    stack's node, stop point fixer and PID controller (`sim.batched.longitudinal`), which read the
+    `accel_lag_s` on the acceleration. With `longitudinal="autoware"` it is that of Autoware's
+    planner node, stop point fixer and PID controller (`sim.batched.longitudinal`), which read the
     speed `controller_speed_lag_s` late and, with `accel_lag_s`, drive the car through a lagged
-    acceleration.
+    acceleration. They have their packages' default parameters, not a vehicle's.
 
     The `"autoware"` longitudinal is a reference executor, not a fast one: one Python
     `AutowareLongitudinal` per row, stepped in a loop over the rows with a host copy of the followed
