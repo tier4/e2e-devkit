@@ -38,6 +38,16 @@ def test_a_pass_rule_names_only_known_checks() -> None:
             {"input": {"data_list": "l.json"}, "simulator": {"perception_mode": "replay"}},
             "perception_mode",
         ),
+        (
+            {
+                "input": {"data_list": "l.json"},
+                "driver": {"factory": "a:b"},
+                "simulator": {"episode_s": 1.0},
+                "traffic_lights": {"name": "cycles", "params": {"seed": 0}},
+                "mining": {"label": {}},
+            },
+            "recorded lights",
+        ),
     ],
 )
 def test_a_job_config_is_checked_before_anything_is_built(config: dict, message: str) -> None:

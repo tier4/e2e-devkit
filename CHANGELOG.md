@@ -4,6 +4,10 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- A closed-loop job can simulate its traffic lights: `traffic_lights: {name: cycles, params: {seed: 0}}`
+  puts fixed-time signals on the simulation's clock in place of the recorded ones, for the Driver, the
+  red-light judge and `visualize --rollout`. The default is `recorded`. Rollout traces are of format 5: they
+  name the tick and the traffic lights, and older ones no longer load.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions

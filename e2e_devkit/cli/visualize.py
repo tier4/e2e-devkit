@@ -11,7 +11,7 @@ import numpy as np
 from t4scene.data.camera import Camera, Cameras
 
 from e2e_devkit.cli.options import fail, output_path, parse_named_paths
-from e2e_devkit.common.timestamps import NOMINAL_RATE_HZ, ns_to_s
+from e2e_devkit.common.timestamps import NOMINAL_RATE_HZ, ns_to_s, s_to_ns
 from e2e_devkit.data.t4.datalists import AnchorDataList, RangeDataList, load_data_list
 from e2e_devkit.data.t4.stored import SensorRequest
 from e2e_devkit.viz.display_camera import front_camera_for_scene, native_camera_size
@@ -27,7 +27,8 @@ def _render_rollouts(
 ) -> int:
     """Render the `--rollout` routes as a BEV mp4, one frame per tick of the first rollout.
 
-    The frames show the recorded rows the first rollout was served, read from its recording once.
+    The frames show the recorded rows the first rollout was served, read from its recording once,
+    under the traffic lights it drove by.
     """
     import torch
 
@@ -50,6 +51,8 @@ def _render_rollouts(
         ticks = min(len(trace.served), len(lead.served))
         if trace.served[:ticks] != lead.served[:ticks]:
             fail(f"--rollout {label} was served other recorded rows than the first rollout")
+        if trace.traffic_lights != lead.traffic_lights:
+            fail(f"--rollout {label} ran under other traffic lights than the first rollout")
     onsets = {
         label: event_onsets(torch.tensor([trace.collisions]))[0].nonzero()[:, 0].tolist()
         for label, trace in traces.items()
@@ -81,12 +84,16 @@ def _render_rollouts(
                     f" {scene_dir} in the data list"
                 )
         span = stored.read(first, last + 1, first)
+        lights = lead.traffic_lights.on_map(span.map)
         with VideoWriter(
             args.output, fps=args.fps or float(NOMINAL_RATE_HZ), crf=args.crf
         ) as writer:
             for k, served in enumerate(lead.served):
                 row = lead.start_row + served - first
                 scene = replace(span, current_index=row).slice_time(row, row + 1).reanchor()
+                now = stored.times_ns[lead.start_row] + k * s_to_ns(lead.tick_s)
+                if lights is not None:
+                    scene = replace(scene, traffic_lights=lights(np.array([now])))
                 drawn = {}
                 for label, trace in traces.items():
                     tick = min(k, len(trace.served) - 1)

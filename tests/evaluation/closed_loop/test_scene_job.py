@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 import torch
+from t4scene.data.traffic_light import SignalState
 from t4scene.protobuf import MapResourceStore
 
 from e2e_devkit.common.provenance import devkit_stamp
@@ -1281,3 +1282,72 @@ def test_a_non_finite_plan_is_a_failure_not_a_goal(tmp_path, monkeypatch):
     assert not [job for batch in batches for job in batch.jobs]
     assert sorted(route for route, _ in failures) == sorted(row.token for row in source.rows(0, 1))
     assert all("plan poses" in error for _, error in failures), failures
+
+
+def test_simulated_lights_run_on_the_simulation_clock_for_driver_judge_and_trace(tmp_path):
+    """The ego crosses a stop line at the end of its lane, and then waits before it on one recorded frame."""
+    from e2e_devkit.data.t4.datalists import load_data_list
+    from e2e_devkit.evaluation.closed_loop.job import build_job
+    from e2e_devkit.maps.signal_approaches import signal_approaches
+    from e2e_devkit.sim.traffic_lights import SignalCycles
+    from tests.fixtures.datalist import identified
+    from tests.fixtures.scene import store_the_map, window_manifest
+
+    root, start = tmp_path / "root", 100
+    directory = make_scene(root)
+    store_the_map(directory, root, lights={101: 900})
+    registered = {"global_origin_3d": np.eye(4)}
+    edit_recording(directory, lambda s: replace(s, map=replace(s.map, **registered)))
+    path = tmp_path / "list.json"
+    scene = directory.relative_to(root).as_posix()
+    identified(root, [(scene, start)], manifest=window_manifest(2, 1)).write(path)
+    assert len(load_data_list(path)) == 1
+
+    def drive(seed, standing=False):
+        source, _ = build_job(
+            {
+                "input": {"data_list": str(path)},
+                "driver": {
+                    "factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"
+                },
+                "simulator": {"replan_steps": 1, "goal_reach_m": 0.0, "episode_s": 1.5},
+                "traffic_lights": {"name": "cycles", "params": {"seed": seed}},
+            },
+            "cpu",
+        )
+        if standing:
+            source.driver.planner.plan_batch = lambda batch: (
+                [np.zeros((40, 3))] * len(batch["velocity"])
+            )
+        seen, plan = [], source.driver.drive_batch
+
+        def capture(scenes, sessions):
+            seen.extend(scenes)
+            return plan(scenes, sessions)
+
+        source.driver.drive_batch = capture
+        batch = source._roll_out(source.rows(0, 1), MapResourceStore(max_maps=1), NO_TIMING, {})
+        times = np.array([s.timestamps_ns[-1] for s in seen])
+        assert (np.diff(times) == 100_000_000).all()
+        cycles = SignalCycles(signal_approaches(seen[0].map), 1, np.random.default_rng(seed))
+        states = cycles.states(times)[0, :, 0]
+        assert [
+            int(s.traffic_lights.at(s.current_index).element_colors[0]) for s in seen
+        ] == states.tolist()
+        return batch, states
+
+    verdicts = set()
+    for seed in range(16):
+        batch, states = drive(seed)
+        front = batch.results["pose"][0, :, 0] + float(batch.results["vehicle"][0, 0])
+        crossed = int(torch.nonzero(front > 60.0)[0])
+        red = states[crossed] == SignalState.RED
+        assert bool(batch.results["red_light_violation"].any()) == red
+        verdicts.add(bool(red))
+    assert verdicts == {True, False}
+    batch, states = zip(*(drive(seed, standing=True) for seed in range(8)), strict=True)
+    assert all(
+        len(b.results["frame"][0].unique()) < len(s) for b, s in zip(batch, states, strict=True)
+    )
+    assert any(len(set(s.tolist())) > 1 for s in states)
+    assert batch[0].settings["traffic_lights"] == {"name": "cycles", "params": {"seed": 0}}

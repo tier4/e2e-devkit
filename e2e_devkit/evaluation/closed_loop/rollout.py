@@ -53,6 +53,7 @@ from e2e_devkit.sim.batched.simulator import (
     SimulatorConfig,
 )
 from e2e_devkit.sim.observations import LiveEgo, live_scenes
+from e2e_devkit.sim.traffic_lights import Lights, TrafficLightSpec, lit
 
 from .episodes import EpisodeRow, episode_rows
 
@@ -177,6 +178,7 @@ class SceneInput:
     episode_s: float | None
     sensors: SensorRequest = NO_SENSORS
     executor: ExecutorSpec = ExecutorSpec()
+    traffic_lights: TrafficLightSpec = TrafficLightSpec()
     perturbations: Sequence[Perturbation] = (Perturbation(),)
     batch_size: int = 32
     scope: Mapping[str, Any] = field(default_factory=dict)
@@ -315,6 +317,7 @@ class SceneInput:
         """
         with timer.stage("read"):
             episodes = self._read_episodes(batch, maps, opened)
+            lights = [self.traffic_lights.on_map(episode.scene.map) for episode in episodes]
         mode = batch[0].perception_mode or self.perception_mode  # `_batches` keeps one per batch
         if mode is None:
             raise ValueError(
@@ -337,15 +340,19 @@ class SceneInput:
             else None,
             history_frames=self.history_frames,
             perturbations=[self.perturbations[row.perturbation] for row in batch],
+            traffic_lights=lights,
             timer=timer,
         )
         with timer.stage("judge"):
-            results.update(judge_rollout(results, config.dt, [_row_scene(e) for e in episodes]))
+            ticks = np.arange(results["active"].shape[1]) * s_to_ns(config.dt)
+            rows = [_row_scene(*pair, ticks) for pair in zip(episodes, lights, strict=True)]
+            results.update(judge_rollout(results, config.dt, rows))
         jobs = self._route_jobs(batch, episodes, mode, opened)
         settings = {
             "goal_reach_m": config.goal_reach_m,
             "unstick_after": config.unstick_after,
             "diverge_after": config.diverge_after,
+            "traffic_lights": asdict(self.traffic_lights),
         }
         if self.mining is None:
             return Batch(jobs, results, config.dt, settings)
@@ -417,7 +424,10 @@ class SceneInput:
             ranges = opened[scene].read_ranges(starts, counts, self.history_frames)
             found = [
                 build_scene_episode(
-                    value, start, self.history_frames, is_recording=opened[scene].is_recording
+                    value,
+                    start,
+                    self.history_frames,
+                    is_recording=opened[scene].is_recording,
                 )
                 for value, start in zip(ranges, starts, strict=True)
             ]
@@ -476,10 +486,11 @@ class SceneInput:
         )
 
 
-def _row_scene(episode: SceneEpisode) -> RowScene:
-    """Judge exactly the simulated rows, excluding the driver's initial history."""
+def _row_scene(episode: SceneEpisode, lights: Lights | None, ticks_ns: np.ndarray) -> RowScene:
+    """Judge exactly the simulated rows, excluding the driver's initial history, by the lights at the ticks `ticks_ns` `(K,)` since the first frame."""
     scene = episode.scene.slice_time(episode.scene.current_index, len(episode.scene.timestamps_ns))
-    return RowScene(scene, episode.origin)
+    at_ticks = None if lights is None else lights(episode.times_ns[0] + ticks_ns)
+    return RowScene(scene, episode.origin, at_ticks)
 
 
 def roll_out_scenes(
@@ -493,13 +504,14 @@ def roll_out_scenes(
     sensor_windows: Sequence[Callable] | None = None,
     history_frames: int,
     perturbations: Sequence[Perturbation] | None = None,
+    traffic_lights: Sequence[Lights | None] | None = None,
     timer: StageTimer = NO_TIMING,
 ) -> dict[str, torch.Tensor]:
     """Run ``episodes`` together and return the simulator's results `(B, K, ...)`.
 
     Each episode runs for at most ``config.max_steps_per_frame`` ticks per recorded frame, with
     ``driver`` planning for the rows that ask. The results include the end state of every row;
-    ``timer`` times the stages.
+    ``timer`` times the stages. ``traffic_lights`` holds each episode's simulated lights, None for its recorded ones.
 
     Plans use the episode's decoded rows. When external sensors are requested,
     each reader supplies only the images and sweeps for its served frame.
@@ -563,6 +575,7 @@ def roll_out_scenes(
                 history_frames,
                 device,
                 perturbations,
+                traffic_lights,
                 timer,
             )
             with timer.stage("step"):
@@ -584,8 +597,9 @@ def _plan(
     sensor_windows: Sequence[Callable] | None,
     history_frames: int,
     device: torch.device,
-    perturbations: Sequence[Perturbation] | None = None,
-    timer: StageTimer = NO_TIMING,
+    perturbations: Sequence[Perturbation] | None,
+    traffic_lights: Sequence[Lights | None] | None,
+    timer: StageTimer,
 ) -> tuple[torch.Tensor | None, torch.Tensor | None]:
     """The plans for ``rows`` `(R, P, 7)` and the turn indicator codes they command `(R,)`.
 
@@ -660,6 +674,11 @@ def _plan(
             known_ego_rows=startup[0] if startup else None,
             decision_times_ns=stamps,
         )
+        if traffic_lights is not None:
+            observations = [
+                lit(scene, traffic_lights[row])
+                for row, scene in zip(rows, observations, strict=True)
+            ]
     with timer.stage("drive"):
         outputs = driver.drive_batch(observations, [sessions[row] for row in rows])
     with timer.stage("publish"):
