@@ -102,14 +102,14 @@ the margin evaluator and the lane goal,
 pedestrian and vehicle yields to the yield evaluator, departures behind a lead vehicle to
 the lead-departure evaluator; a Scene whose evaluator is not in
 the file is left out, and a lane change, avoidance or pull-out is refused when the file has
-`margin` but no `lane_goal`. With `turn_indicator_on` beside `margin`, those three also get a
-score of [how early the turn indicator came on](examples/evaluators/turn_indicator_on.yaml),
-which never changes their verdict. The tags are `label:<kind>` (`lane_change`, `object_avoidance`, `pull_out`,
+`margin` but no `lane_goal`. With `turn_indicator_on` beside `margin`, those three also get
+[two scores of the turn indicator](examples/evaluators/turn_indicator_on.yaml), how early it came
+on and how it was kept, which never change their verdict. The tags are `label:<kind>` (`lane_change`, `object_avoidance`, `pull_out`,
 `pedestrian_yield`, `vehicle_yield`, `departure_with_lead_vehicle`), `difficulty:<kind>=<level>`,
 `episode_start_ns:`, `episode_end_ns:`, `ignored_track_id:`, `trailing_vehicle:true`,
 `lead_departure_ns:` (when the lead vehicle set off) and `ego_maneuver:lane_change_left` or
 `ego_maneuver:lane_change_right` (the side of a lane change's turn indicator; without exactly one
-of them it has no timing). A label is judged only with its difficulty level, easy or
+of them it has neither score). A label is judged only with its difficulty level, easy or
 normal (hard has no rule yet, so it is left unjudged). The job validates each
 selected label separately. A missing departure time, for example, cannot discard
 a valid lane-change verdict. An execution that lacks a Scene has no run of it.

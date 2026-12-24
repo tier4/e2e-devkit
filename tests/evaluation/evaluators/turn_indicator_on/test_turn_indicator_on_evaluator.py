@@ -1,4 +1,4 @@
-"""TurnIndicatorOnEvaluator on executed Scenes: the move is found on the run, then its indicator is timed."""
+"""TurnIndicatorOnEvaluator on executed Scenes: the move is found on the run, then its indicator is scored."""
 
 import json
 from dataclasses import asdict, replace
@@ -92,7 +92,7 @@ def test_a_lane_change_is_timed_to_leaving_its_start_lane():
     # The run turns about 15 degrees into this 2 s change, so its front-left corner leaves the
     # right lane at about 5.3 s; the box is wholly in the left one at about 6.5 s.
     assert 5.1 < d["ref_s"] < 5.5 and 6.3 < d["done_s"] < 6.7 and d["done"] is True
-    assert result.metrics["timing_score"] == 1.0
+    assert result.metrics["timing_score"] == 1.0 and result.metrics["keeping_score"] == 1.0
     assert result.metrics["lead_s"] == pytest.approx(d["ref_s"] - 2.0)
     assert result.passed is None and d["undecided"] is None and d["timing"]["undecided"] is None
     json.dumps(asdict(result), allow_nan=False)  # plain Python values only
@@ -106,16 +106,37 @@ def test_a_late_signal_scores_its_lead_over_the_full_lead():
     assert longer.metrics["timing_score"] == pytest.approx(lead / 4.0)
 
 
+def test_a_signal_left_on_after_the_lane_change_loses_keeping_and_not_timing():
+    result = _judge(_lane_change_run(slice(20, 84)), "lane_change", side="left")
+    delay = 8.4 - _diag(result)["done_s"]
+    assert result.metrics["off_delay_s"] == pytest.approx(delay) and 1.7 < delay < 2.1
+    assert result.metrics["keeping_score"] == pytest.approx((3.0 - delay) / 2.5)
+    assert result.metrics["timing_score"] == 1.0
+
+
+def test_a_signal_still_on_when_the_run_ends_soon_after_the_move_has_timing_but_no_keeping():
+    result = _judge(_lane_change_run(slice(20, 91)), "lane_change", side="left")
+    keeping = _diag(result)["keeping"]
+    assert keeping["undecided"] == "short_run_out" and "still on" in keeping["undecided_reason"]
+    assert result.metrics["keeping_score"] is None and result.metrics["timing_score"] == 1.0
+
+
+def test_the_switch_off_must_score_zero_later_than_it_scores_full():
+    with pytest.raises(ValueError, match="off_zero_s"):
+        TurnIndicatorOnEvaluator(device="cpu", off_full_s=3.0, off_zero_s=3.0)
+
+
 def test_the_wrong_side_scores_zero():
     result = _judge(_lane_change_run(slice(20, 69)), "lane_change", side="right")
-    assert result.metrics == {"timing_score": 0.0, "lead_s": None}
+    assert (result.metrics["timing_score"], result.metrics["keeping_score"]) == (0.0, 0.0)
 
 
 def test_a_run_that_keeps_its_lane_has_no_move_to_time():
     result = _judge(_keeps_its_lane(), "lane_change", side="left")
     d = _diag(result)
     assert d["undecided"] == "no_move" and "not found on the run" in d["undecided_reason"]
-    assert result.metrics == {"timing_score": None, "lead_s": None} and d["timing"] is None
+    assert set(result.metrics.values()) == {None}
+    assert d["timing"] is None and d["keeping"] is None
 
 
 def test_a_route_that_asks_for_no_lane_change_has_no_move_to_time():
@@ -134,7 +155,8 @@ def test_a_run_starting_too_close_to_its_move_has_no_timing():
     d = _diag(result)
     assert d["undecided"] is None and d["timing"]["undecided"] == "short_lead_in"
     assert "a full lead is 3.0 s" in d["timing"]["undecided_reason"]
-    assert result.metrics["timing_score"] is None
+    # Keeping does not need the lead.
+    assert result.metrics["timing_score"] is None and result.metrics["keeping_score"] == 1.0
 
 
 def test_an_avoidance_takes_its_side_from_the_recorded_drive():
@@ -188,6 +210,15 @@ def test_the_recorded_drive_counts_up_to_the_windows_end_not_the_runs():
     assert (short["side"], short["rows"], short["executed_rows"]) == ("right", 60, 60)
 
 
+def test_an_avoidance_signalling_back_before_done_loses_only_the_time_off():
+    run = _avoidance_run()
+    indicator = np.array(run.ego.turn_indicators)
+    indicator[41:60] = RIGHT  # out of its lane since about 3.7 s, done at about 4.5 s
+    result = _judge(replace(run, ego=replace(run.ego, turn_indicators=indicator)), "avoidance")
+    assert result.metrics["timing_score"] == 1.0
+    assert 0.8 < result.metrics["keeping_score"] < 1.0
+
+
 def test_an_avoidance_whose_recorded_drive_never_moves_out_has_no_side():
     recorded = _keeps_its_lane().ego.poses
     d = _diag(_judge(_avoidance_run(), "avoidance", recorded=recorded))
@@ -237,6 +268,69 @@ def test_a_run_that_cannot_show_its_move_says_why():
     assert "no stop to pull out from" in _diag(moving)["undecided_reason"]
 
 
+def test_a_pull_out_is_kept_with_the_right_indicator():
+    assert _judge(_pull_out_run(RIGHT), "pull_out").metrics["keeping_score"] == 1.0
+
+
+def test_only_an_avoidance_out_of_its_lane_may_signal_the_other_side():
+    def with_right(run, rows):
+        indicator = np.array(run.ego.turn_indicators)
+        indicator[rows] = RIGHT
+        return replace(run, ego=replace(run.ego, turn_indicators=indicator))
+
+    # Out of the start lane since about 5.3 s, done at about 6.5 s.
+    changed = with_right(_lane_change_run(slice(20, 69)), slice(58, 61))
+    assert _judge(changed, "lane_change", side="left").metrics["keeping_score"] == 0.0
+    # Still in its lane, which it leaves at about 3.7 s.
+    inside = with_right(_avoidance_run(), slice(20, 23))
+    assert _judge(inside, "avoidance").metrics["keeping_score"] == 0.0
+
+
+def test_an_avoidance_that_stops_part_of_the_way_out_is_done_there():
+    t = np.arange(91) * DT
+    part = _run(
+        _poses(5.0 * t, -1.75 + 0.7 * _smooth((t - 3.0) / 1.5)),
+        _indicator(91, slice(0, 91), LEFT),
+        map_data=ROUTE_ROAD,
+        routes=route(11, 12),
+    )
+    result = _judge(part, "avoidance", recorded=_avoidance_run().ego.poses)
+    assert _diag(result)["done"] is True and _diag(result)["done_s"] < 4.6
+    assert result.metrics["keeping_score"] == 0.0  # left on since then
+
+
+def test_an_avoidance_may_signal_back_from_its_reference_row_and_not_before():
+    run = _avoidance_run()
+    ref_row = _diag(_judge(run, "avoidance"))["ref_row"]
+
+    def keeping(first):
+        indicator = np.array(run.ego.turn_indicators)
+        indicator[first:] = RIGHT
+        judged = replace(run, ego=replace(run.ego, turn_indicators=indicator))
+        return _judge(judged, "avoidance").metrics["keeping_score"]
+
+    assert keeping(ref_row) > 0.0 and keeping(ref_row - 1) == 0.0
+
+
+def test_the_full_switch_off_delay_is_not_negative():
+    with pytest.raises(ValueError, match="off_full_s"):
+        TurnIndicatorOnEvaluator(device="cpu", off_full_s=-0.1)
+
+
+def test_aggregate_without_a_score_has_no_mean():
+    none = _judge(_keeps_its_lane(), "lane_change", side="left")
+    result = TurnIndicatorOnEvaluator(device="cpu").aggregate([none])
+    assert result["num_keeping"] == 0 and result["mean_keeping_score"] is None
+
+
+def test_a_lane_change_not_done_on_the_rows_judged_has_no_keeping():
+    result = _judge(_lane_change_run(slice(20, 50)), "lane_change", side="left", window_rows=58)
+    keeping = _diag(result)["keeping"]
+    assert _diag(result)["done"] is False and result.metrics["timing_score"] == 1.0
+    assert (result.metrics["keeping_score"], keeping["undecided"]) == (None, "not_done")
+    assert keeping["undecided_reason"] == "the lane change is not done on the rows judged"
+
+
 def test_masked_and_missing_indicators_are_unknown_not_off():
     run = _lane_change_run(slice(0, 69))
 
@@ -249,8 +343,9 @@ def test_masked_and_missing_indicators_are_unknown_not_off():
         result = judged(turns)
         timing = _diag(result)["timing"]
         assert (timing["undecided"], timing["on_row"]) == ("unknown_indicator", on_row)
-        assert "could have been on earlier" in timing["undecided_reason"]
-        assert result.metrics["timing_score"] is None
+        assert "could change the score" in timing["undecided_reason"]
+        assert result.metrics["timing_score"] is None and result.metrics["keeping_score"] is None
+        assert _diag(result)["keeping"]["undecided"] == "unknown_indicator"
 
 
 def test_every_threshold_of_the_configuration_is_used():
@@ -281,6 +376,12 @@ def test_every_threshold_of_the_configuration_is_used():
     assert small["undecided"] == "no_move"
     assert moved(pull_out, "pull_out", "done_s", moved_m=0.4) < 0
     assert moved(pull_out, "pull_out", "ref_s", standstill_mps=1.5) > 0
+    left_on = _lane_change_run(slice(20, 84))
+    off = [
+        _judge(left_on, "lane_change", side="left", **config).metrics["keeping_score"]
+        for config in ({}, {"off_full_s": 1.5}, {"off_zero_s": 5.0})
+    ]
+    assert off[0] < min(off[1:])
     with pytest.raises(ValueError, match="settle_fraction"):
         TurnIndicatorOnEvaluator(settle_fraction=1.1)
 
@@ -297,17 +398,27 @@ def test_the_reference_takes_a_side_only_for_a_lane_change():
         TurnIndicatorOnReference(kind="merge", side=None, recorded_poses=poses)
 
 
-def test_aggregate_means_over_timed_episodes_and_counts_the_undecided():
+def test_aggregate_means_each_score_over_its_episodes_and_counts_the_undecided():
     late = _judge(_lane_change_run(slice(40, 69)), "lane_change", side="left")
     full = _judge(_lane_change_run(slice(20, 69)), "lane_change", side="left")
     none = _judge(_keeps_its_lane(), "lane_change", side="left")
+    on = _judge(_lane_change_run(slice(20, 91)), "lane_change", side="left")
     evaluator = build_evaluators({"t": {"type": "turn_indicator_on", "device": "cpu"}})["t"]
     short = _judge(_lane_change_run(slice(20, 69)), "lane_change", side="left", lead_s=6.0)
-    result = evaluator.aggregate([late, full, none, short])
-    assert (result["num_episodes"], result["num_timed"]) == (4, 2)
-    mean = (late.metrics["timing_score"] + 1.0) / 2
+    missing = _lane_change_run(slice(20, 69))
+    missing = replace(missing, ego=replace(missing.ego, turn_indicators=None))
+    unknown = _judge(missing, "lane_change", side="left")  # neither score, counted once
+    result = evaluator.aggregate([late, full, none, on, short, unknown])
+    assert (result["num_episodes"], result["num_timed"], result["num_keeping"]) == (6, 3, 3)
+    mean = (late.metrics["timing_score"] + 2.0) / 3
     assert result["mean_timing_score"] == pytest.approx(mean)
-    assert result["undecided"] == {"no_move": 1, "short_lead_in": 1}
+    assert result["mean_keeping_score"] == 1.0
+    assert result["undecided"] == {
+        "no_move": 1,
+        "short_run_out": 1,
+        "short_lead_in": 1,
+        "unknown_indicator": 1,
+    }
     assert result["by_kind"]["lane_change"]["mean_timing_score"] == pytest.approx(mean)
     pull_out = _judge(_pull_out_run(RIGHT), "pull_out")
     by_kind = evaluator.aggregate([late, pull_out])["by_kind"]

@@ -1,6 +1,6 @@
-"""TurnIndicatorOnEvaluator: was the turn indicator on early enough before a move in one executed episode?
+"""TurnIndicatorOnEvaluator: was a move's turn indicator on early enough, and kept as it should be?
 
-Inputs (``EpisodeEvaluatorInput``, offline sequence mode only):
+Inputs for one executed episode (``EpisodeEvaluatorInput``, offline sequence mode only):
 
 - ``executed_scene``: the executed ``T4Scene``: rows on a uniform time grid, ego poses on
   every row with an ``EgoShape``, the ego's turn indicator (without one every row is unknown),
@@ -10,7 +10,7 @@ Inputs (``EpisodeEvaluatorInput``, offline sequence mode only):
   pull-out goes toward the road, to the right: traffic keeps left), the recorded (human) drive's poses and the case window.
 
 Rows are the Scene's from the first, up to the window's end or the run's, whichever is
-first. ``moments`` finds the move on the run itself, ``rules`` times the indicator. Lanes come
+first. ``moments`` finds the move on the run itself, ``rules`` scores the indicator. Lanes come
 from the route on the first row, as the lane goal reads them
 (``lane_goal.evaluator.goal_lanes``): the start lane, and a lane change's target lane. A lane
 change that starts off the preferred lane has no move here, even where the lane goal judges it
@@ -20,19 +20,24 @@ grown along the run, the box centre's path (``PathLaneLayout.lane_along``, as ma
 start lane: ``START_LANE_REACH_M``), so the start lane goes on past the route's shift and the
 target lane begins beside the start lane, and widened by ``lane_tolerance_m``.
 
-Metrics: ``timing_score``, 0 to 1, and the lead it comes from (``lead_s``). There is no pass or
-fail (``passed`` is None). Without a move to judge (the case gives a lane change no side, the
-route gives no lane, the move is not on the run, the recorded drive has no avoidance) both are
-None; a run that starts less than the full lead before the move, or whose unknown rows could
-hide an earlier signal, has no timing.
+Metrics: ``timing_score`` and ``keeping_score``, 0 to 1 and independent of each other, the lead
+(``lead_s``) and the switch-off's delay (``off_delay_s``). There is no pass or fail (``passed`` is
+None). Without a move to judge (the case gives a lane change no side, the route gives no lane, the
+move is not on the run, the recorded drive has no avoidance) all are None. A run that starts less
+than the full lead before the move has no timing; one whose rows end before the move is
+done, or too soon after it with the indicator still on, has no keeping unless a wrong side or an
+indicator left on makes it 0. An avoidance always counts as done, at its furthest shift on the
+rows judged: one cut off while still moving out, or that stops part of the way, is kept to there;
+and neither is given where unknown rows could change it.
 ``diagnostics["turn_indicator_on"]`` schema 1 holds the configuration, the move and its side,
 ``interval_s``, the rows (``window_rows`` as requested, ``executed_rows``, ``rows`` judged), the
 lanes, ``undecided`` with ``undecided_reason`` (None unless there is no move), the move's rows
-and times (``ref_row``, ``done_row``, ``done``: whether the move was done on the run;
-``ref_s``, ``done_s``) and ``timing``: the ``rules.SignalTiming`` fields with their own
-``undecided_reason`` (None as a whole without a move).
-``aggregate``: the episodes, those with a timing and its mean over them, each ``undecided`` code
-with its count, and the same means per move.
+and times (``ref_row``, ``done_row``, ``done``: whether it was done on the rows judged;
+``ref_s``, ``done_s``), ``timing`` and ``keeping``: the ``rules.SignalTiming`` and
+``rules.SignalKeeping`` fields, each with its own ``undecided_reason`` (None as a whole without
+a move).
+``aggregate``: the episodes, those with a timing and its mean over them, the same for keeping,
+each ``undecided`` code with the number of episodes that have it, and the same means per move.
 """
 
 from __future__ import annotations
@@ -92,7 +97,14 @@ from .moments import (
     lane_change_rows,
     pull_out_rows,
 )
-from .rules import SHORT_LEAD_IN, UNKNOWN_INDICATOR, signal_timing
+from .rules import (
+    NOT_DONE,
+    SHORT_LEAD_IN,
+    SHORT_RUN_OUT,
+    UNKNOWN_INDICATOR,
+    signal_keeping,
+    signal_timing,
+)
 
 TURN_INDICATOR_ON_KEY = "turn_indicator_on"
 #: The moves this evaluator judges.
@@ -112,7 +124,9 @@ _TEXTS = {
     "starts_moving": "the run moves on its first row: no stop to pull out from",
     "no_recorded_move": "the recorded drive moves out by less than {shift:.1f} m in its start lane: no side",
     SHORT_LEAD_IN: "the run starts {room:.1f} s before the move; a full lead is {full:.1f} s",
-    UNKNOWN_INDICATOR: "the turn indicator is unknown on a row where it could have been on earlier",
+    SHORT_RUN_OUT: "the indicator is still on when the rows judged end, less than {off_zero:.1f} s after the move",
+    NOT_DONE: "the {kind} is not done on the rows judged",
+    UNKNOWN_INDICATOR: "the turn indicator is unknown on a row that could change the score",
 }
 
 
@@ -120,15 +134,19 @@ _TEXTS = {
 class TurnIndicatorOnConfig:
     """Settings of the turn indicator rules (see the module notes and ``moments``); every threshold can be changed.
 
-    lead_s: the lead that scores full timing. lane_tolerance_m: the lanes are widened by this
-    (margin's value, ``defaults``). min_shift_m, move_start_m: an avoidance's least shift out
-    and its start without a lane exit. settle_fraction: an avoidance's move out is done at this
-    share of its furthest shift. moved_m: a pull-out is back in its lane this far toward the
-    road. standstill_mps: the ego stands below this (``data.standstill``). device: a torch
-    device name ("auto" by default: this process's GPU when CUDA is available, else the CPU).
+    lead_s: the lead that scores full timing. off_full_s, off_zero_s: the switch-off's delay
+    after the move that scores 1 (UN R79's 0.5 s), and the one that scores 0.
+    lane_tolerance_m: the lanes are widened by this (margin's value, ``defaults``). min_shift_m,
+    move_start_m: an avoidance's least shift out and its start without a lane exit.
+    settle_fraction: an avoidance's move out is done at this share of its furthest shift. moved_m:
+    a pull-out is back in its lane this far toward the road. standstill_mps: the ego stands below
+    this (``data.standstill``). device: a torch device name ("auto" by default: this process's GPU
+    when CUDA is available, else the CPU).
     """
 
     lead_s: float = 3.0
+    off_full_s: float = 0.5
+    off_zero_s: float = 3.0
     lane_tolerance_m: float = LANE_TOLERANCE_M
     min_shift_m: float = MIN_SHIFT_M
     move_start_m: float = MOVE_START_M
@@ -138,10 +156,11 @@ class TurnIndicatorOnConfig:
     device: str = "auto"
 
     def __post_init__(self) -> None:
-        for name in ("lane_tolerance_m", "move_start_m"):
+        for name in ("off_full_s", "lane_tolerance_m", "move_start_m"):
             require_float(getattr(self, name), name, minimum=0.0)
         for name in ("lead_s", "min_shift_m", "settle_fraction", "moved_m", "standstill_mps"):
             require_float(getattr(self, name), name, minimum=0.0, inclusive=False)
+        require_float(self.off_zero_s, "off_zero_s", minimum=self.off_full_s, inclusive=False)
         if self.settle_fraction > 1.0:
             raise ValueError("settle_fraction must be at most 1")
         object.__setattr__(self, "device", str(resolve_device(self.device)))
@@ -228,7 +247,7 @@ def _across(centres: torch.Tensor, path: torch.Tensor) -> npt.NDArray[np.float64
 
 
 class TurnIndicatorOnEvaluator(EpisodeEvaluator):
-    """Offline turn indicator timing of one executed episode; see the module notes."""
+    """Offline turn indicator scores of one executed episode; see the module notes."""
 
     #: An avoidance's side is the recorded drive's.
     reference = True
@@ -348,6 +367,7 @@ class TurnIndicatorOnEvaluator(EpisodeEvaluator):
             "kind": base["kind"].replace("_", " "),
             "shift": config.min_shift_m,
             "full": config.lead_s,
+            "off_zero": config.off_zero_s,
         }
         if moments.undecided is not None:
             reason = _TEXTS[moments.undecided].format(**texts)
@@ -355,10 +375,12 @@ class TurnIndicatorOnEvaluator(EpisodeEvaluator):
                 **base,
                 "undecided": moments.undecided,
                 "undecided_reason": reason,
-                **dict.fromkeys(("ref_row", "done_row", "done", "ref_s", "done_s", "timing")),
+                **dict.fromkeys(
+                    ("ref_row", "done_row", "done", "ref_s", "done_s", "timing", "keeping")
+                ),
             }
             return EvaluatorResult(
-                metrics={"timing_score": None, "lead_s": None},
+                metrics=dict.fromkeys(("timing_score", "keeping_score", "lead_s", "off_delay_s")),
                 passed=None,
                 diagnostics={TURN_INDICATOR_ON_KEY: diagnostics},
             )
@@ -373,6 +395,16 @@ class TurnIndicatorOnEvaluator(EpisodeEvaluator):
             done_row=done_row,
             interval_s=interval,
             full_s=config.lead_s,
+        )
+        keeping = signal_keeping(
+            indicator,
+            side=_CODES[move.side],
+            done_row=moments.done_row,
+            interval_s=interval,
+            off_full_s=config.off_full_s,
+            off_zero_s=config.off_zero_s,
+            # Out of its lane, the ego may already signal its way back in.
+            return_row=ref_row if base["kind"] == "avoidance" else None,
         )
         diagnostics = {
             **base,
@@ -389,22 +421,34 @@ class TurnIndicatorOnEvaluator(EpisodeEvaluator):
                 if timing.undecided is None
                 else _TEXTS[timing.undecided].format(room=timing.room_s, **texts),
             },
+            "keeping": {
+                **asdict(keeping),
+                "undecided_reason": None
+                if keeping.undecided is None
+                else _TEXTS[keeping.undecided].format(**texts),
+            },
         }
         return EvaluatorResult(
-            metrics={"timing_score": timing.timing, "lead_s": timing.lead_s},
+            metrics={
+                "timing_score": timing.timing,
+                "keeping_score": keeping.keeping,
+                "lead_s": timing.lead_s,
+                "off_delay_s": keeping.off_delay_s,
+            },
             passed=None,
             diagnostics={TURN_INDICATOR_ON_KEY: diagnostics},
         )
 
     def aggregate(self, results: Sequence[EvaluatorResult]) -> dict[str, Any]:
-        """Episodes, those with a timing and its mean, the undecided codes counted, and the same per move."""
+        """Episodes, those with each score and its mean, the undecided codes, and the same per move."""
         undecided: Counter[str] = Counter()
         kinds: dict[str, list[EvaluatorResult]] = {}
         for result in results:
             diagnostics = result.diagnostics[TURN_INDICATOR_ON_KEY]
-            code = diagnostics["undecided"] or diagnostics["timing"]["undecided"]
-            if code is not None:
-                undecided[code] += 1
+            parts = [diagnostics]
+            if diagnostics["undecided"] is None:
+                parts = [diagnostics["timing"], diagnostics["keeping"]]
+            undecided.update(sorted({part["undecided"] for part in parts} - {None}))
             kinds.setdefault(diagnostics["kind"], []).append(result)
         return {
             **_means(results),
@@ -414,10 +458,10 @@ class TurnIndicatorOnEvaluator(EpisodeEvaluator):
 
 
 def _means(results: Sequence[EvaluatorResult]) -> dict[str, Any]:
-    """The episodes, those with a timing and the mean timing over them."""
-    timed = [r.metrics["timing_score"] for r in results if r.metrics["timing_score"] is not None]
-    return {
-        "num_episodes": len(results),
-        "num_timed": len(timed),
-        "mean_timing_score": float(np.mean(timed)) if timed else None,
-    }
+    """The episodes, and for timing and for keeping those that have it and its mean over them."""
+    means: dict[str, Any] = {"num_episodes": len(results)}
+    for name, count in (("timing_score", "num_timed"), ("keeping_score", "num_keeping")):
+        values = [value for r in results if (value := r.metrics[name]) is not None]
+        means[count] = len(values)
+        means[f"mean_{name}"] = float(np.mean(values)) if values else None
+    return means
