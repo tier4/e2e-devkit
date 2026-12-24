@@ -7,7 +7,8 @@ What users of the devkit will notice in each release, newest first.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions
-  are not comparable.
+  are not comparable. It has the Autoware packages' default parameters: use `autoware_control` to
+  simulate a specific vehicle.
 
 ## 0.4.0 - 2026-12-23
 
