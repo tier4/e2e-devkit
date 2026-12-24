@@ -181,9 +181,11 @@ class SceneInput:
     batch_size: int = 32
     scope: Mapping[str, Any] = field(default_factory=dict)
     mining: MiningRules | None = None
+    ego_body_width_m: float | None = None
+    """The ego's width without its side mirrors, for the road-border distance; None measures it from the Scene's ego box."""
 
     def __post_init__(self) -> None:
-        """Fix the run scope: the data list, simulator settings, mining rules and driver identity.
+        """Fix the run scope: the data list, simulator settings, mining rules, the ego's body width and driver identity.
 
         The identity is what the caller says the driver is."""
         extent: dict[str, Any]
@@ -207,6 +209,7 @@ class SceneInput:
             "sensors": self.sensors.__dict__,
             "perturbations": [asdict(p) for p in self.perturbations],
             "mining": None if self.mining is None else asdict(self.mining),
+            "ego_body_width_m": self.ego_body_width_m,
             "components": fingerprint(require_mapping(self.scope, "scope")),
         }
         if self.mining is not None and self.mining.label is not None:
@@ -337,6 +340,7 @@ class SceneInput:
             else None,
             history_frames=self.history_frames,
             perturbations=[self.perturbations[row.perturbation] for row in batch],
+            ego_body_width_m=self.ego_body_width_m,
             timer=timer,
         )
         with timer.stage("judge"):
@@ -366,6 +370,7 @@ class SceneInput:
                 self.label_steps(self.mining.label),
                 config.dt,
                 self.device,
+                self.ego_body_width_m,
             )
         shown = {key: value for key, value in results.items() if key not in EGO_HISTORY_RECORD}
         return Batch(jobs, shown, config.dt, settings, mined, scenes)
@@ -493,17 +498,28 @@ def roll_out_scenes(
     sensor_windows: Sequence[Callable] | None = None,
     history_frames: int,
     perturbations: Sequence[Perturbation] | None = None,
+    ego_body_width_m: float | None = None,
     timer: StageTimer = NO_TIMING,
 ) -> dict[str, torch.Tensor]:
     """Run ``episodes`` together and return the simulator's results `(B, K, ...)`.
 
     Each episode runs for at most ``config.max_steps_per_frame`` ticks per recorded frame, with
     ``driver`` planning for the rows that ask. The results include the end state of every row;
-    ``timer`` times the stages.
+    ``timer`` times the stages. Road-border distances are measured from an ego box
+    ``ego_body_width_m`` wide, or from each episode's own ego box without one; a body wider than an
+    episode's ego box raises.
 
     Plans use the episode's decoded rows. When external sensors are requested,
     each reader supplies only the images and sweeps for its served frame.
     """
+    if ego_body_width_m is not None:
+        for episode in episodes:
+            width = float(episode.ego_shape[2])
+            if not 0.0 < ego_body_width_m <= width:
+                raise ValueError(
+                    f"{episode.scene.scene_metadata.scene_id}: ego_body_width_m {ego_body_width_m}"
+                    f" is not within the Scene's ego box, {width} m wide with its mirrors"
+                )
     with timer.stage("episodes"):
         replay, _ = scene_episodes(episodes, config, device)
         grounds = pad_sequence(
@@ -528,7 +544,11 @@ def roll_out_scenes(
         executor(replay.vehicle),
         config,
         [
-            Clearances(borders=borders, border_margin_m=NEAR_MISS_M),
+            Clearances(
+                borders=borders,
+                border_margin_m=NEAR_MISS_M,
+                ego_body_width_m=ego_body_width_m,
+            ),
             ServedAgents(),
         ],
         None

@@ -196,6 +196,12 @@ the observation can use it only at its recorded ego pose.
   without `pass_conditions` uses the packaged table,
   [`pass_conditions.yaml`](../e2e_devkit/evaluation/closed_loop/pass_conditions.yaml); a config's own
   `pass_conditions` replaces it whole.
+- `ego_body_width_m` is the ego's width in metres without its side mirrors. With it, every
+  road-border distance (the `road_border` check, mining's road-border offence and the repaired
+  labels' margin) is measured from a box of that width, centred as the Scene's ego box: the mirrors
+  pass above a kerb. Collisions are measured from the whole ego box, mirrors included. Without it
+  the road-border distance is the whole ego box's too. A value wider than the Scene's ego box is
+  refused.
 - `mining` is `{border_margin_m, moving_mps, credit_gap_ticks, credit_width_ticks, label}`; a key left
   out keeps its default (0.1 m, 1.0 m/s, 15, 15, and the label defaults below). With it the job mines:
   it finds each route's first offence, credits the frames before it, repairs the label of every
@@ -419,8 +425,8 @@ Events start on a flagged tick after at least three clear ticks. An object colli
 signed clearance between the ego box and an agent box. A road-border hit is a distance between the
 ego box and a road border or curbstone of the map (`geometry.boxes.box_border_distance`) of zero or
 less, where they touch or cross (negative by how deep the border reaches into the box), whether or
-not the ego is in a lane; the 0.5 m near-miss count is a
-diagnostic. A red-light violation is the ego's front
+not the ego is in a lane; with `ego_body_width_m` the box is the ego's body without its mirrors. The
+0.5 m near-miss count is a diagnostic. A red-light violation is the ego's front
 passing more than 0.5 m over a stop line at a point within 2 m of the centreline of a route lane that is red in both of its latest two recorded light states, which flags the one tick of the crossing; crossing within 2 m of the ego's previous
 violation again, e.g. rocking over the line, does not count. A
 strong brake is a tick whose executed acceleration, averaged over it and the next four ticks

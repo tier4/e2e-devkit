@@ -35,6 +35,9 @@ perturbations:
 # per-group table (e2e_devkit/evaluation/closed_loop/pass_conditions.yaml) applies.
 pass_conditions:
   default: {red_light_violation: false}
+# Optional: the ego's width without its side mirrors, which pass above a kerb: road-border distances are
+# measured from a box this wide, collisions from the Scene's whole ego box. Without it both use the latter.
+ego_body_width_m: 1.8
 # Optional: also mine. mined.jsonl gets each route's first offence under these rules and the frames
 # credited with it, summary.json the pseudo MpD, and mined_scenes/ a training Scene for every credited
 # frame whose repaired label (the ego future joining the simulated ego back onto the recording with

@@ -8,6 +8,9 @@ What users of the devkit will notice in each release, newest first.
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions
   are not comparable.
+- A closed-loop job takes `ego_body_width_m`, the ego's width without its side mirrors. With it,
+  road-border distances are measured from the body, and collisions still from the whole ego box.
+  Without it nothing changes.
 
 ## 0.4.0 - 2026-12-23
 

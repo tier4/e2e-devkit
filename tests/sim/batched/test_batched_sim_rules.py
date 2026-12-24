@@ -473,6 +473,30 @@ def test_clearances_match_the_box_geometry() -> None:
     assert results["border_m"][0, 0].item() == pytest.approx(3.0 - 0.95, abs=1e-5)
 
 
+def test_a_mirror_over_a_border_is_no_border_contact_but_still_meets_a_car() -> None:
+    """A border and a car's side both 0.9 m to the left lie under the mirrors of a 1.9 m wide ego whose body is 1.7 m wide: the border is 0.05 m from the body, and the car overlaps the whole box."""
+    tick = ObservedTick(
+        scene={
+            "ego_shape": torch.tensor([[3.8, 4.8, 1.9]]),
+            "neighbor_agents_past": torch.tensor([[[[1.4, 1.8, 1.0, 0.0]] * STEPS]]),
+            "agent_shape": torch.tensor([[[1.8, 4.5]]]),
+        },
+        pose=torch.tensor([[0.0, 0.0, 1.0, 0.0]]),
+        previous_pose=torch.tensor([[0.0, 0.0, 1.0, 0.0]]),
+        speed=torch.zeros(1),
+        frame=torch.zeros(1, dtype=torch.long),
+        active=torch.ones(1, dtype=torch.bool),
+    )
+    line = torch.tensor([[[[-20.0 + 2.0 * i, 0.9] for i in range(20)]]])
+    whole, body = (
+        Clearances(polyline_borders(line), NEAR_MISS_M, width).measure(tick)
+        for width in (None, 1.7)
+    )
+    assert whole["border_m"].item() < 0.0
+    assert body["border_m"].item() == pytest.approx(0.05, abs=1e-5)
+    assert body["clearance_m"].item() == whole["clearance_m"].item() < 0.0
+
+
 def test_a_border_vertex_at_the_ego_origin_still_counts() -> None:
     """A border through the ego, one of whose vertices lies exactly at the ego origin, crosses the footprint instead of being dropped as padding."""
     scene = {
