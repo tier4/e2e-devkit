@@ -93,7 +93,7 @@ the packages inside it need not sit together: `data` (the modules directly in `d
 | `database/catalog` | The Parquet catalog of scenes |
 | `database` | Checks across the audit store and the catalog |
 | `viz` | Planning video and the display camera: `display_camera.py` picks the front camera of a Scene for display |
-| `viz/render` | The PIL renderer; `camera_projection.py` projects points into a camera image |
+| `viz/render` | The PIL renderer; `camera_projection.py` projects points into a camera image, and `grid.py` lays pictures or clips out in a grid of cells (`front_frame`, `t4e2e tile`) |
 | `drivers` | The driver contract (`contract.py`: the `Driver` protocol and its capabilities, `ModelDriver`, `SessionDriver`, `Planner`, `PlannerDataAdapter`, `observation`), the constant-velocity baseline and the stored-plan driver |
 | `sim/proposals` | The EPDMS rollout |
 | `sim` | Scene observations, borders and vehicle kinematics |

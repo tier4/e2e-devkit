@@ -8,6 +8,8 @@ What users of the devkit will notice in each release, newest first.
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions
   are not comparable.
+- `t4e2e tile` lays labelled pictures or video clips out in a grid under header lines, with one
+  panel outlined, and writes a .png or an .mp4 (`viz.render.grid`: `grid`, `grid_video`).
 
 ## 0.4.0 - 2026-12-23
 
