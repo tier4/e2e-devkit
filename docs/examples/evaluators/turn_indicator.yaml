@@ -2,6 +2,7 @@
 # a sample without one, or with UNKNOWN (no decision), is an evaluator error. No Scene evidence
 # is read.
 # Pass if the predicted turn indicator equals expected: success_rate_percent 100, else 0.
+# turn_indicator_on times the signal of a whole executed episode instead.
 # One decision per sample, so horizons and the case span do not apply.
 evaluators:
   turn_indicator_off:

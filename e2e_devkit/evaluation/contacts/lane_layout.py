@@ -285,15 +285,25 @@ class PathLaneLayout(LaneLayout):
         return seen
 
     def _grow(
-        self, seeds: Iterable[int], path: LineString, *, reach_m: float, tolerance_m: float
+        self, lane_ids: Iterable[int], path: LineString, *, reach_m: float, tolerance_m: float
     ) -> Polygon:
-        """The seed lanelets (``index`` positions, at least one) grown along path, widened."""
+        """The lanelets lane_ids (at least one) grown along path, widened."""
         lanes: set[int] = set()
-        for index in seeds:
-            lane_id = self.ids[int(index)]
+        for lane_id in lane_ids:
             lanes |= self._along(lane_id, self.successors, path, reach_m)
             lanes |= self._along(lane_id, self.predecessors, path, reach_m)
         return shapely.union_all([self.polygons[i] for i in lanes]).buffer(tolerance_m)
+
+    def lane_along(
+        self, lane_ids: Iterable[int], path: npt.ArrayLike, *, reach_m: float, tolerance_m: float
+    ) -> Polygon:
+        """The lane through the lanelets lane_ids (at least one) along a path `(P, 2)` (Scene axes).
+
+        The lanelets with those they lead to and those that lead to them, as far as they lie
+        within reach_m of the path (as ``start_lanes`` grows a lane), widened by tolerance_m.
+        """
+        line = LineString(self.native_points(path))
+        return self._grow(lane_ids, line, reach_m=reach_m, tolerance_m=tolerance_m)
 
     def start_lanes(
         self,
@@ -344,7 +354,13 @@ class PathLaneLayout(LaneLayout):
         first = {row: tuple(sorted(found)) for row, found in under.items()}
         keys = list(dict.fromkeys([*first.values(), *((i,) for f in on_edge.values() for i in f)]))
         lanes = {
-            key: self._grow(key, line, reach_m=reach_m, tolerance_m=tolerance_m) for key in keys
+            key: self._grow(
+                [self.ids[int(index)] for index in key],
+                line,
+                reach_m=reach_m,
+                tolerance_m=tolerance_m,
+            )
+            for key in keys
         }
         holds = np.ones((len(keys), len(native)), dtype=bool)
         if keys:

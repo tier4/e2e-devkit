@@ -17,6 +17,9 @@ from e2e_devkit.evaluation.evaluators.builders import (
 from e2e_devkit.evaluation.evaluators.lane_goal.evaluator import LaneGoalConfig
 from e2e_devkit.evaluation.evaluators.lead_departure.evaluator import LeadDepartureConfig
 from e2e_devkit.evaluation.evaluators.margin.evaluator import MarginConfig
+from e2e_devkit.evaluation.evaluators.turn_indicator_on.evaluator import (
+    TurnIndicatorOnConfig,
+)
 from e2e_devkit.evaluation.evaluators.yield_crossing.evaluator import YieldCrossingConfig
 from e2e_devkit.evaluation.open_loop.config import SceneOpenLoopConfig
 from e2e_devkit.evaluation.runtime.scoring_identity import scoring_identity
@@ -28,6 +31,7 @@ CLOSED_LOOP = {
     "margin": MarginConfig,
     "lane_goal": LaneGoalConfig,
     "lead_departure": LeadDepartureConfig,
+    "turn_indicator_on": TurnIndicatorOnConfig,
 }
 #: Options an evaluator cannot do without.
 REQUIRED = {"turn_indicator": ("expected",)}
@@ -89,6 +93,7 @@ def test_every_builtin_says_whether_it_reads_the_recorded_ego_future():
         "yield_crossing",
         "margin",
         "lane_goal",
+        "turn_indicator_on",
     }
     with pytest.raises(KeyError):
         reads_reference("no_such_type")

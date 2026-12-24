@@ -7,8 +7,8 @@ Example:
 
 evaluators.yaml has the usual ``evaluators`` mapping (docs/examples/executed_scenes.yaml)
 with a ``margin``, a ``yield_crossing``, a ``lead_departure`` and, for lane changes,
-avoidances and pull-outs, a ``lane_goal`` instance, one of each at most; an evaluator that judges
-no episodes is refused. Each recorded Scene's case tags
+avoidances and pull-outs, a ``lane_goal`` instance (and, optional, a ``turn_indicator_on``
+one), one of each at most; an evaluator that judges no episodes is refused. Each recorded Scene's case tags
 (``evaluation.closed_loop.cases``) choose its judges and their scenarios: lane
 changes, avoidances and pull-outs go to the margin evaluator and the lane goal, pedestrian and vehicle yields to the yield
 evaluator, departures behind a lead vehicle to the lead-departure evaluator; a Scene
@@ -28,7 +28,7 @@ every judged case with its label, level, judge, scenario, the recording's track
 aliases, the run's observations the join dropped on tracker switch rows and, per
 model, ``passed`` (true, false, or null without a verdict; for a lane-goal case the
 margin's and the lane goal's together) with the evaluator's ``result`` (and the
-``lane_goal`` result). ``t4e2e closed-loop-report`` joins the results with the
+``lane_goal`` and ``turn_indicator_on`` results; the latter never changes ``passed``). ``t4e2e closed-loop-report`` joins the results with the
 simulator's verdicts.
 """
 

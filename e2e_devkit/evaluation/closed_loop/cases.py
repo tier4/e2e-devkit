@@ -2,7 +2,8 @@
 
 The tags are the closed-loop case tags: ``label:<label>``,
 ``difficulty:<label>=<level>``, ``episode_start_ns:<ns>``, ``episode_end_ns:<ns>``,
-``ignored_track_id:<id>``, ``trailing_vehicle:true`` and ``lead_departure_ns:<ns>``.
+``ignored_track_id:<id>``, ``trailing_vehicle:true``, ``lead_departure_ns:<ns>`` and
+``ego_maneuver:<maneuver>``.
 
 | label | judge | kind | also |
 |---|---|---|---|
@@ -12,6 +13,11 @@ The tags are the closed-loop case tags: ``label:<label>``,
 | pedestrian_yield | yield_crossing | pedestrian_yield | |
 | vehicle_yield | yield_crossing | vehicle_yield | |
 | departure_with_lead_vehicle | lead_departure | departure_with_lead_vehicle | ``lead_departure_ns`` |
+
+A lane change, an avoidance and a pull-out are also scored on their turn indicator
+(``turn_indicator_on``) when the job has that evaluator; it never decides a verdict. A lane
+change takes its side from its ``ego_maneuver`` tag, ``lane_change_left`` or
+``lane_change_right``: without one, or with both, it has no side and so no score.
 
 A label is judged only with its difficulty level, easy or normal; one without a
 level or with another (hard: no rule for it yet) is left unjudged. A Scene may
@@ -45,6 +51,10 @@ from t4scene.data.array_ops import to_numpy
 from e2e_devkit.data.scene_times import scene_step_ns
 
 if TYPE_CHECKING:
+    from e2e_devkit.evaluation.evaluators.turn_indicator_on.evaluator import (
+        TurnIndicatorOnReference,
+    )
+
     from .recorded import JoinedRun
 
 #: The judge and its scenario kind for each label a judge scores, in the table's order.
@@ -62,6 +72,10 @@ JUDGED_LEVELS = ("easy", "normal")
 LANE_GOAL_LABELS = frozenset({"lane_change", "object_avoidance", "pull_out"})
 #: Labels whose easy level counts every road user in margin (no road user interacts with the ego).
 EVERY_ROAD_USER_LABELS = frozenset({"lane_change", "object_avoidance"})
+#: Labels also scored on their turn indicator.
+TURN_INDICATOR_LABELS = frozenset({"lane_change", "object_avoidance", "pull_out"})
+#: The ``ego_maneuver`` tags that give a lane change its side.
+LANE_CHANGE_SIDES = {"lane_change_left": "left", "lane_change_right": "right"}
 
 
 @dataclass(frozen=True)
@@ -80,6 +94,22 @@ class Case:
         if self.label in LANE_GOAL_LABELS:
             return self.judge, "lane_goal"
         return (self.judge,)
+
+    @property
+    def scored_by(self) -> tuple[str, ...]:
+        """Every evaluator that scores this case: its judges, then those that decide no verdict."""
+        if self.label in TURN_INDICATOR_LABELS:
+            return *self.judges, "turn_indicator_on"
+        return self.judges
+
+    @property
+    def side(self) -> str | None:
+        """A lane change's side, "left" or "right" (None: another move, or not exactly one side tag)."""
+        if self.label != "lane_change":
+            return None
+        tags = self.tags.get("ego_maneuver", set())
+        sides = [side for tag, side in LANE_CHANGE_SIDES.items() if tag in tags]
+        return sides[0] if len(sides) == 1 else None
 
     def scenario(self, scene_id: str, *, rows_ns: np.ndarray, interval_ns: int) -> dict:
         """Validate the episode and the fields read by this judge only."""
@@ -149,7 +179,13 @@ def tagged_cases(tags: Iterable[str], judges: Collection[str]) -> tuple[list[Cas
             difficulty[label] = raw_level
         elif key == "ignored_track_id":
             ignored.add(value)
-        elif key in ("episode_start_ns", "episode_end_ns", "lead_departure_ns", "trailing_vehicle"):
+        elif key in (
+            "episode_start_ns",
+            "episode_end_ns",
+            "lead_departure_ns",
+            "trailing_vehicle",
+            "ego_maneuver",
+        ):
             values.setdefault(key, set()).add(value)
 
     order = list(JUDGED)
@@ -188,9 +224,10 @@ def validate_tagged_judges(kinds: list[str]) -> None:
         raise ValueError("an evaluators file takes at most one evaluator of each type")
     supported = {judge for judge, _ in JUDGED.values()}
     if "margin" in kinds:
-        supported.add("lane_goal")
+        supported |= {"lane_goal", "turn_indicator_on"}
     if unsupported := set(kinds) - supported:
-        hint = "Pair lane_goal with margin. " if "lane_goal" in unsupported else ""
+        paired = sorted(unsupported & {"lane_goal", "turn_indicator_on"})
+        hint = f"Pair {' and '.join(paired)} with margin. " if paired else ""
         raise ValueError(
             f"no tagged cases dispatch {sorted(unsupported)} in this configuration. "
             f"{hint}For plan or drive metrics use t4e2e evaluate"
@@ -247,8 +284,29 @@ def prepare_episode(
                 device=evaluators[kind].config.device,
                 **parameters,
             )
+    references = {}
+    if "turn_indicator_on" in case.scored_by and "turn_indicator_on" in evaluators:
+        references["turn_indicator_on"] = _turn_indicator_reference(case, recording, scenario)
     joined = {}
     for name, scene in executions.items():
         cut = _from_row(scene, start_row)
-        joined[name] = (cut, episode.join(cut))
+        joined[name] = (cut, episode.join(cut, references=references))
     return scenario, episode, joined
+
+
+def _turn_indicator_reference(
+    case: Case, recording: T4Scene, scenario: Mapping[str, Any]
+) -> TurnIndicatorOnReference:
+    """What ``turn_indicator_on`` needs of a case: its move and side, the recorded poses and the window."""
+    from e2e_devkit.evaluation.closed_loop.recorded import recorded_ego
+    from e2e_devkit.evaluation.evaluators.turn_indicator_on.evaluator import (
+        TurnIndicatorOnReference,
+    )
+
+    poses, _ = recorded_ego(recording, what="turn_indicator_on")
+    return TurnIndicatorOnReference(
+        kind=scenario["kind"],
+        side=case.side,
+        recorded_poses=poses,
+        window_rows=scenario["window_rows"],
+    )

@@ -8,6 +8,9 @@ What users of the devkit will notice in each release, newest first.
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions
   are not comparable.
+- `t4e2e evaluate-executed-scenes` and `t4e2e evaluate` can score how early a lane change, an
+  avoidance or a pull-out is signalled, with the optional `turn_indicator_on` evaluator. It never
+  changes a verdict.
 
 ## 0.4.0 - 2026-12-23
 

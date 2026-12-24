@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from e2e_devkit.evaluation.closed_loop.cases import tagged_cases
+from e2e_devkit.evaluation.closed_loop.cases import tagged_cases, validate_tagged_judges
 
 START = 1_700_000_000_000_000_000
 ROW = 100_000_000
@@ -356,3 +356,40 @@ def test_invalid_episode_times_are_refused(key, value, reason):
     [case], _ = tagged_cases(tags, JUDGES)
     with pytest.raises(ValueError, match=reason):
         case.scenario("s", rows_ns=grid(), interval_ns=ROW)
+
+
+@pytest.mark.parametrize(
+    ("label", "maneuver", "side"),
+    [
+        ("lane_change", "lane_change_left", "left"),
+        ("lane_change", "lane_change_right", "right"),
+        ("object_avoidance", "out_of_lane_avoidance", None),
+        ("pull_out", "pull_out_dedicated_stop", None),
+    ],
+)
+def test_a_move_that_signals_is_scored_on_its_turn_indicator_beside_its_judges(
+    label, maneuver, side
+):
+    tags = (f"label:{label}", f"difficulty:{label}=normal", f"ego_maneuver:{maneuver}")
+    [case], _ = tagged_cases(tags, JUDGES)
+    assert case.scored_by == (*case.judges, "turn_indicator_on") and case.side == side
+    assert "turn_indicator_on" not in case.judges  # a score, never one of the verdicts
+
+
+def test_a_yield_is_scored_by_its_judge_alone():
+    tags = ("label:vehicle_yield", "difficulty:vehicle_yield=normal", "ego_maneuver:turn_right")
+    [case], _ = tagged_cases(tags, JUDGES)
+    assert case.scored_by == case.judges and case.side is None
+
+
+@pytest.mark.parametrize("maneuvers", [("lane_follow",), ("lane_change_left", "lane_change_right")])
+def test_a_lane_change_without_exactly_one_side_has_none(maneuvers):
+    tags = ["label:lane_change", "difficulty:lane_change=normal"]
+    [case], _ = tagged_cases([*tags, *(f"ego_maneuver:{m}" for m in maneuvers)], JUDGES)
+    assert case.side is None
+
+
+def test_the_turn_indicator_is_scored_beside_margin_only():
+    validate_tagged_judges(["margin", "lane_goal", "turn_indicator_on"])
+    with pytest.raises(ValueError, match="Pair turn_indicator_on with margin"):
+        validate_tagged_judges(["yield_crossing", "turn_indicator_on"])

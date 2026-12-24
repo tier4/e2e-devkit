@@ -132,7 +132,7 @@ with your own; model and dataset configurations belong to the model repository.
 
 Each evaluator type has one example in [`docs/examples/evaluators/`](examples/evaluators/README.md),
 with every option at its default and what it measures. The closed-loop evaluators
-(`yield_crossing`, `margin`, `lane_goal`, `lead_departure`) judge executed episodes, so the open-loop tools refuse
+(`yield_crossing`, `margin`, `lane_goal`, `turn_indicator_on`, `lead_departure`) judge executed episodes, so the open-loop tools refuse
 them; they run under [`evaluate-executed-scenes`](closed-loop-scenes.md).
 
 Copy an entry under `evaluators` into the project run config and choose an instance

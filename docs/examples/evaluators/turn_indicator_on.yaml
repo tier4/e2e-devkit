@@ -1,0 +1,35 @@
+# Offline closed-loop timing of the turn indicator in one executed episode: was it on early
+# enough before the case's move? Required evidence: the executed Scene (ego poses, an
+# EgoShape, the ego's turn indicator, the map and, for a lane change or an avoidance, the route
+# on its first row) and a TurnIndicatorOnReference in references["turn_indicator_on"]: the
+# move (lane_change, avoidance or pull_out), a lane change's side, the recorded (human)
+# drive's poses (an avoidance's side is where it went out to) and the case window.
+# `t4e2e evaluate-executed-scenes` builds it from the case tags.
+# The move is found on the run itself; the timing is measured to its reference row:
+# - lane change: the box is no longer wholly in the route's start lane;
+# - avoidance: the same (one never wholly in it, or that stays in it: the move's start);
+# - pull-out: moving off, to the right (traffic keeps left).
+# timing_score, 0 to 1, is the time the indicator came on before it over lead_s, whether or not
+# it stayed on. No pass or fail. No timing without the move on the run, when the run starts less
+# than lead_s before it, when the case gives a lane change no side, or when unknown rows could
+# hide an earlier signal. The open-loop turn_indicator compares one predicted value instead.
+evaluators:
+  turn_indicator_on:
+    type: turn_indicator_on
+    # The lead (s) that scores full timing.
+    lead_s: 3.0
+    # A box up to this (m) outside a lane still counts as inside. Margin's value.
+    lane_tolerance_m: 0.1
+    # Avoidance: the least shift out (m) that is one, and how close (m) to where it started
+    # the box centre is on its start, when the box never leaves its lane. The move out is
+    # done at settle_fraction of its furthest shift.
+    min_shift_m: 0.3
+    move_start_m: 0.1
+    settle_fraction: 0.9
+    # Pull-out: back in the lane this far (m) toward the road.
+    moved_m: 0.8
+    # The ego stands below this (m/s): a pull-out's moving off.
+    standstill_mps: 0.5
+    # Torch device of the measurements: auto (the default: this process's GPU when CUDA is
+    # available, else the CPU), cpu or cuda:N; the results are the same.
+    device: auto

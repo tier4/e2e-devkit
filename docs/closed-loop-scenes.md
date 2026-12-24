@@ -95,17 +95,21 @@ t4e2e evaluate-executed-scenes --recorded recorded/index.json \
 
 `evaluators.yaml` is the usual `evaluators` mapping
 ([`docs/examples/executed_scenes.yaml`](examples/executed_scenes.yaml)) with at most
-one `margin`, `yield_crossing`, `lead_departure` and `lane_goal` evaluator; an evaluator
-that judges no episodes is refused. The recorded Scenes' case
+one `margin`, `yield_crossing`, `lead_departure`, `lane_goal` and `turn_indicator_on` evaluator;
+an evaluator that judges no episodes is refused. The recorded Scenes' case
 tags choose each Scene's judges and cases: lane changes, avoidances and pull-outs go to
 the margin evaluator and the lane goal,
 pedestrian and vehicle yields to the yield evaluator, departures behind a lead vehicle to
 the lead-departure evaluator; a Scene whose evaluator is not in
 the file is left out, and a lane change, avoidance or pull-out is refused when the file has
-`margin` but no `lane_goal`. The tags are `label:<kind>` (`lane_change`, `object_avoidance`, `pull_out`,
+`margin` but no `lane_goal`. With `turn_indicator_on` beside `margin`, those three also get a
+score of [how early the turn indicator came on](examples/evaluators/turn_indicator_on.yaml),
+which never changes their verdict. The tags are `label:<kind>` (`lane_change`, `object_avoidance`, `pull_out`,
 `pedestrian_yield`, `vehicle_yield`, `departure_with_lead_vehicle`), `difficulty:<kind>=<level>`,
-`episode_start_ns:`, `episode_end_ns:`, `ignored_track_id:`, `trailing_vehicle:true` and
-`lead_departure_ns:` (when the lead vehicle set off). A label is judged only with its difficulty level, easy or
+`episode_start_ns:`, `episode_end_ns:`, `ignored_track_id:`, `trailing_vehicle:true`,
+`lead_departure_ns:` (when the lead vehicle set off) and `ego_maneuver:lane_change_left` or
+`ego_maneuver:lane_change_right` (the side of a lane change's turn indicator; without exactly one
+of them it has no timing). A label is judged only with its difficulty level, easy or
 normal (hard has no rule yet, so it is left unjudged). The job validates each
 selected label separately. A missing departure time, for example, cannot discard
 a valid lane-change verdict. An execution that lacks a Scene has no run of it.
@@ -128,7 +132,8 @@ listed in `refused` with every reason (a list per Scene; its other cases are sti
 
 `results_<rank>.json` lists every judged case: its Scene, label, level, judge, the
 recording's track aliases and, per model, `passed` (`true`, `false`, or `null` without
-a verdict; for a lane change, an avoidance or a pull-out, its margin and lane goal together) with the evaluator's `result`.
+a verdict; for a lane change, an avoidance or a pull-out, its margin and lane goal together) with the evaluator's `result`,
+`lane_goal` and, when the file has it, `turn_indicator_on`.
 `--rank` and `--world-size` split the recorded Scenes between processes, each writing
 its own `results_<rank>.json`. Each file is a rank record
 (`common.launch.write_rank_record`): its run is the recorded and executed datasets as the rank

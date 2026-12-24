@@ -337,7 +337,7 @@ class EvaluationRunner:
             )
             yield result, (), None
             return
-        applicable = {kind for item in cases for kind in item.judges}
+        applicable = {kind for item in cases for kind in item.scored_by}
         for kind in self.judge_names.keys() - applicable:
             result.logs.setdefault("not_applicable", {})[self.judge_names[kind]] = (
                 "not selected by reference Scene tags"
@@ -348,7 +348,7 @@ class EvaluationRunner:
             if i:
                 result = EvaluationResult(case_id=case.case_id)
             result.logs["label"] = item.label
-            names = [self.judge_names[k] for k in item.judges if k in self.judge_names]
+            names = [self.judge_names[k] for k in item.scored_by if k in self.judge_names]
             if scene is None:
                 result.logs["unavailable"] = dict.fromkeys(names, "requires an executed Scene")
                 yield result, (), None

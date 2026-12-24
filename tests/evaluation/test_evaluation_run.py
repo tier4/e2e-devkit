@@ -951,6 +951,34 @@ def test_invalid_departure_keeps_an_independent_margin_failure(extra):
     assert "lead_departure_ns" in scores["lead"][0]["error"]
 
 
+def test_replay_scores_the_turn_indicator_beside_margin_and_the_lane_goal():
+    """The replay scores a lane change with every evaluator its label selects, verdict or not."""
+    import numpy as np
+
+    from tests.fixtures.margin import ROUTE_ROAD, ego_poses, lane_change, route, scene
+
+    poses = ego_poses(lateral=lambda t: lane_change(t, 5.0, 7.0))
+    raw = scene(poses, map_data=ROUTE_ROAD, routes=route(11, 22))
+    raw = replace(raw, ego=replace(raw.ego, turn_indicators=np.full(len(poses), 2)))
+    tags = (
+        "label:lane_change",
+        "difficulty:lane_change=normal",
+        "ego_maneuver:lane_change_left",
+        f"episode_start_ns:{raw.timestamps_ns[0]}",
+        f"episode_end_ns:{raw.timestamps_ns[-1]}",
+    )
+    reference = replace(raw, scene_metadata=replace(raw.scene_metadata, tags=tags))
+    case = EvaluationCase(case_id="cut", reference_scene=reference, executed_scene=raw)
+    config = {
+        "safety": {"type": "margin", "device": "cpu"},
+        "goal": {"type": "lane_goal", "device": "cpu"},
+        "signal": {"type": "turn_indicator_on", "device": "cpu"},
+    }
+    report = EvaluationRunner(config).evaluate([case])
+    assert [report["summary"][name]["scored"] for name in config] == [1, 1, 1]
+    assert report["cases"][0]["evaluators"]["signal"][0]["metrics"]["timing_score"] == 1.0
+
+
 def test_missing_execution_only_affects_applicable_judges():
     """A missing execution leaves the judges a case's label does not select not applicable."""
     from tests.fixtures.margin import recording
