@@ -73,9 +73,9 @@ A pull request that changes a hot path has a **Speed** section, measured on
 
 - the command, the data, the batch size and the hardware;
 - a table of the stages you touched, before and after, in ms per case;
-- the time of one model inference on the same batch. A stage slower than the model is a bottleneck:
-  fix it or explain it;
+- the time of one model inference on the same batch. An internal model is fine, but do not name it.
+  A stage slower than the model is a bottleneck: fix it or explain it;
 - the largest difference in the results;
 - any per-item Python loop or CPU-only step that remains, and why.
 
-If you have no GPU, or no model whose timings may be public, say so in the pull request.
+If you have no GPU or model to measure with, say so in the pull request.
