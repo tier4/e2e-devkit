@@ -44,7 +44,7 @@ ego_body_width_m: 1.8
 # data.augmentation.frenet_join.FrenetJoin) keeps label.agent_clearance_m from the recorded agents and
 # border_margin_m from the road border. Leave the block out for a job that does not mine.
 mining:
-  border_margin_m: 0.1
+  border_margin_m: 0.0
   moving_mps: 1.0
   credit_gap_ticks: 15
   credit_width_ticks: 15
