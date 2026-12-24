@@ -124,6 +124,10 @@ def test_index_and_lists_resolve_the_same_map_resources_without_scene_reads(tmp_
                 assert source.osm_resource(generated_id) == resource
                 assert source.osm_resource("unselected@1@0123456789ab") is None
                 assert source.osm_resource("unknown") is None
+    for scene_id in ("drive", generated_id):
+        assert ranges.range_index.osm_resource(scene_id) == resource
+    with pytest.raises(ValueError, match="expected an indexed range"):
+        ranges.range_index.osm_resource("unselected@1@0123456789ab")
 
 
 @pytest.mark.parametrize("recording_id", ["physical-bag", None])

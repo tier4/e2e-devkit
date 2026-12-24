@@ -37,7 +37,7 @@ from e2e_devkit.data.t4.stored import (
 from e2e_devkit.data.t4.tag_sets import TagIndex, TagSet
 from e2e_devkit.data.window_id import parse_window_id
 from e2e_devkit.maps.native import MAP_CACHE_SIZE
-from e2e_devkit.maps.resources import read_map_resource
+from e2e_devkit.maps.resources import read_map_resource, read_osm_companion
 
 from .constants import ANCHOR_LIST_FORMAT, RANGE_LIST_FORMAT
 from .index import (
@@ -78,7 +78,7 @@ def validate_scene_dataset(path: str | Path) -> None:
                     if resource.encoding != pb.MapResource.SIMPLE_LANELET2_SNAPSHOT:
                         raise ValueError(f"{resource_path}: paired primary must be a snapshot")
                     _validate_osm_companion(
-                        store, key, source._read_osm(source._osm_companions[key])
+                        store, key, read_osm_companion(source._root, source._osm_companions[key])
                     )
 
 
@@ -364,15 +364,7 @@ class SceneSource:
         companion = None if key is None else self._osm_companions.get(key)
         if companion is None:
             return None
-        return self._read_osm(companion)
-
-    def _read_osm(self, companion: str) -> pb.MapResource:
-        """Read an indexed Lanelet2 OSM companion by its resource digest."""
-        path = self._root / "maps" / f"{companion}.pb"
-        resource = read_map_resource(path, companion)
-        if resource.encoding != pb.MapResource.LANELET2_OSM:
-            raise ValueError(f"{path}: companion map resource must be OSM")
-        return resource
+        return read_osm_companion(self._root, companion)
 
     def window_index(self, ref: WindowRef | AnchorRef) -> int:
         """Resolve a window or a range anchor against the index without opening a payload."""

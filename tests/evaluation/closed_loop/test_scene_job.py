@@ -469,6 +469,19 @@ def test_a_list_regenerated_with_other_anchor_rows_is_another_input_even_when_to
         merge_ranks(ranks, tmp_path / "merged")
 
 
+def test_a_job_gives_its_driver_the_stored_osm_of_its_dataset(tmp_path, monkeypatch):
+    from e2e_devkit.evaluation.closed_loop import job
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing = tmp_path / "list.json"
+    closed_loop_listing(tmp_path, 1).write(listing)
+    driver, bound = forward_driver(), []
+    monkeypatch.setattr(driver, "bind_map_resources", bound.append, raising=False)
+    monkeypatch.setattr(job, "build_driver", lambda spec, device: driver)
+    source, _ = job.build_job(_rank_config(listing), "cpu")
+    assert bound == [source.dataset.osm_resource]
+
+
 def test_a_rank_starts_when_another_ranks_recording_is_missing(tmp_path):
     """Only a rank's own recordings are opened, even when the index has no `first_frame` to avoid
     it.

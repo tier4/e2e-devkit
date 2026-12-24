@@ -14,9 +14,12 @@ from t4scene import SceneMetadata
 from e2e_devkit.common.artifact_io import fingerprint
 from e2e_devkit.common.validation import require_int
 from e2e_devkit.data.t4.constants import SCENE_INDEX_FORMAT
+from e2e_devkit.data.window_id import parse_window_id
+from e2e_devkit.maps.resources import read_osm_companion
 
 if TYPE_CHECKING:
     from t4scene.protobuf import MapResourceStore
+    from t4scene.protobuf import t4_scene_pb2 as pb
 
     from .stored import StoredScene
 
@@ -227,6 +230,13 @@ class RangeIndex:
         if row.get("map_id") is not None and row["map_id"] not in self.maps:
             raise ValueError(f"{scene}: unregistered map")
         return row
+
+    def osm_resource(self, scene_id: str) -> pb.MapResource | None:
+        """The stored Lanelet2 OSM of the map of `scene_id`, a range or a window of one (`window_id`); None if the index lists none."""
+        scene = scene_id if scene_id in self.by_id else parse_window_id(scene_id)[0]
+        map_id = self[scene].get("map_id")
+        companion = None if map_id is None else self.osm_companions.get(map_id)
+        return None if companion is None else read_osm_companion(self.root, companion)
 
     def open_scene(
         self, scene: str, maps: MapResourceStore | None = None, *, validate: bool = True

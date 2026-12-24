@@ -358,7 +358,7 @@ A driver that writes per-rank artifacts can implement `BindsRank.bind_rank(rank)
 A driver can accept an `OsmResourceSource`’s (`data/contract.py`) stored OSM loader through
 `BindsMapResources.bind_map_resources(loader)` (`drivers/contract.py`). The loader takes a Scene ID and returns a stored
 OSM resource when available. The driver can use the stored resource with or
-without map warmup.
+without map warmup. Closed-loop jobs bind the OSM of their range dataset in the same way.
 
 Scoring runs on groups of inferred batches: batches are collected until they
 hold at least `scoring_batch_size` cases (128 by default), and the group's
