@@ -59,7 +59,8 @@ A package imports only from lower layers, never up or sideways.
   `e2e_devkit/evaluation/evaluators/proposal_score/` and
   `e2e_devkit/evaluation/contacts/collisions.py`. People compare planners by them. A fix, a
   speed-up or a deletion leaves the scores the same. A change of the scores is its own PR, with a
-  before/after comparison ([without private data](#public-repository-keep-private-data-out)).
+  before/after comparison on
+  [public or generated data](#public-repository-keep-private-data-out).
   [VENDOR.md](VENDOR.md) gives the origins.
 - **Do not reformat the files in `extend-exclude`** in `pyproject.toml`, so that they stay
   comparable with their source.

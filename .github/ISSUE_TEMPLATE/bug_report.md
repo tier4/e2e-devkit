@@ -6,7 +6,7 @@ labels: bug
 
 <!-- Security problem? Do not post it here; see SECURITY.md. -->
 <!-- This issue is public. Remove results and logs from private data, and private paths, recording IDs
-     and images: https://github.com/tier4/e2e-devkit/blob/main/AGENTS.md#public-repository-keep-private-data-out -->
+     and images: https://github.com/tier4/e2e-devkit/blob/HEAD/AGENTS.md#public-repository-keep-private-data-out -->
 
 **What happened, and what did you expect?**
 
