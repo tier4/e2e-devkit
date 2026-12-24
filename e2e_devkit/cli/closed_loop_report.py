@@ -15,7 +15,8 @@ A run passes when its judge passed it and the simulator did not fail it (failure
 or error). A run the judge has no verdict for (the model did not run the Scene, or
 the verdict is null) is "not judged" and does not pass. Writes <output-dir>/report.json
 (the judges' scoring identity and every run) and <output-dir>/summary.md (per model: runs
-passed, per label and level).
+passed, per label and level). --margin-chart also draws the margin cases as a .png: one row per
+case, one dot per model at its smallest distance above the line of a counted road user.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter
+from io import BytesIO
 from pathlib import Path
 
 from e2e_devkit.cli.options import fail, output_path, parse_named_paths
@@ -54,11 +56,18 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--results-dir", type=Path, required=True)
     parser.add_argument("--execution", action="append", required=True, metavar="MODEL=INDEX")
     parser.add_argument("--output-dir", type=output_path, required=True)
+    parser.add_argument(
+        "--margin-chart",
+        type=output_path,
+        help="also draw the margin cases as this .png: a row per case, a dot per model",
+    )
 
 
 def run(args: argparse.Namespace) -> int:
     from e2e_devkit.data.t4.source import SceneSource
 
+    if args.margin_chart is not None and args.margin_chart.suffix.lower() != ".png":
+        fail("--margin-chart must end in .png")
     try:
         results = _ranks(args.results_dir)
     except ValueError as problem:
@@ -136,5 +145,18 @@ def run(args: argparse.Namespace) -> int:
         simulated = Counter(row["simulator"] for row in mine)
         lines += ["", f"Simulator verdicts: {dict(sorted(simulated.items()))}", ""]
     write_bytes_atomic(args.output_dir / "summary.md", "\n".join(lines).encode())
+    if args.margin_chart is not None:
+        margins = [case for case in judged if case["judge"] == "margin"]
+        if not margins:
+            fail("--margin-chart: no margin case was judged")
+        from e2e_devkit.evaluation.closed_loop.charts import margin_chart
+
+        try:
+            chart = margin_chart(margins, list(simulator))
+        except ValueError as problem:
+            fail(f"--margin-chart: {problem}")
+        buffer = BytesIO()
+        chart.save(buffer, format="PNG")
+        write_bytes_atomic(args.margin_chart, buffer.getvalue())
     print((args.output_dir / "summary.md").read_text())
     return 0

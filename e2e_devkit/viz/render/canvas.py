@@ -208,28 +208,7 @@ class PilCanvas:
             if pen.dash is None:
                 self.blend.line(points.ravel().tolist(), fill=color, width=width, joint="curve")
             else:
-                self._dashed(points, color, width, 8.0 if pen.dash == "dash" else 3.0)
-
-    def _dashed(self, points: Array, color: Any, width: int, dash_px: float) -> None:
-        """Draw a polyline dashed along its whole length.
-
-        Dashes and gaps are `dash_px` each, so the pattern runs on across the vertices.
-        """
-        dash = dash_px * self.s
-        along = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))))
-
-        def at(distance: float) -> tuple[float, float]:
-            """The point `distance` along the polyline."""
-            return (
-                float(np.interp(distance, along, points[:, 0])),
-                float(np.interp(distance, along, points[:, 1])),
-            )
-
-        for start in np.arange(0.0, along[-1], 2 * dash):
-            end = min(start + dash, float(along[-1]))
-            inner = points[(along > start) & (along < end)]
-            dashed = [at(start), *(tuple(p) for p in inner), at(end)]
-            self.blend.line(dashed, fill=color, width=width, joint="curve")
+                dashed_line(self.blend, points, color, width, pen.dash, self.s)
 
     def polygons(
         self, polygons: Sequence[torch.Tensor], pen: Pen | None, fill: Fill | None
@@ -252,7 +231,16 @@ class PilCanvas:
         color = rgb(marker.color)
         edge = None if marker.edge is None else rgb(marker.edge)
         for point, symbol in zip(pixels, symbols, strict=True):
-            draw_marker(self.draw, point, marker.size * self.s, symbol, color, edge, self.s)
+            draw_marker(
+                self.draw,
+                point,
+                marker.size * self.s,
+                symbol,
+                color,
+                edge,
+                self.s,
+                marker.edge_width,
+            )
 
     def arrows(self, tails: torch.Tensor, heads: torch.Tensor, pen: Pen) -> None:
         """Draw an arrow from every world tail `(N, 2)` to its head `(N, 2)`."""
@@ -330,6 +318,36 @@ class PilCanvas:
         return self.image.reduce(self.s)
 
 
+#: A Pen's dash: the length of each dash and of each gap in output pixels.
+DASH_PX = {"dash": 8.0, "dot": 3.0}
+
+
+def dashed_line(
+    draw: ImageDraw.ImageDraw, points: Array, color: Any, width: int, dash: str, scale: int
+) -> None:
+    """Draw the polyline `points` `(P, 2)` in `dash` (`DASH_PX` times `scale`).
+
+    The pattern runs on across the vertices.
+    """
+    if dash not in DASH_PX:
+        raise ValueError(f"unknown dash {dash!r}, not one of {sorted(DASH_PX)}")
+    step = DASH_PX[dash] * scale
+    along = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(points, axis=0).T))))
+
+    def at(distance: float) -> tuple[float, float]:
+        """The point `distance` along the polyline."""
+        return (
+            float(np.interp(distance, along, points[:, 0])),
+            float(np.interp(distance, along, points[:, 1])),
+        )
+
+    for start in np.arange(0.0, along[-1], 2 * step):
+        end = min(start + step, float(along[-1]))
+        inner = points[(along > start) & (along < end)]
+        dashed = [at(start), *(tuple(p) for p in inner), at(end)]
+        draw.line(dashed, fill=color, width=width, joint="curve")
+
+
 def draw_marker(
     draw: ImageDraw.ImageDraw,
     point: Array,
@@ -338,18 +356,23 @@ def draw_marker(
     color: Any,
     edge: Any,
     scale: int = 1,
+    edge_width: float = 0.5,
 ) -> None:
-    """Draw one circle, square, star or triangle marker of `radius` pixels."""
+    """Draw one circle, square, diamond, star, up or right triangle marker of `radius` pixels.
+
+    Its edge is `edge_width` output pixels wide (times `scale`, rounded down).
+    """
     x, y = float(point[0]), float(point[1])
-    width = max(1, scale // 2)
+    width = max(1, int(edge_width * scale))
     bounds = [x - radius, y - radius, x + radius, y + radius]
     if symbol == "circle":
         draw.ellipse(bounds, fill=color, outline=edge, width=width)
     elif symbol == "square":
         draw.rectangle(bounds, fill=color, outline=edge, width=width)
+    elif symbol in _SHAPES:
+        draw.polygon(_SHAPES[symbol](x, y, radius), fill=color, outline=edge, width=width)
     else:
-        shape = star_points(x, y, radius) if symbol == "star" else triangle_points(x, y, radius)
-        draw.polygon(shape, fill=color, outline=edge, width=width)
+        raise ValueError(f"unknown marker symbol {symbol!r}")
 
 
 def star_points(x: float, y: float, radius: float) -> list[tuple[float, float]]:
@@ -371,3 +394,25 @@ def triangle_points(x: float, y: float, radius: float) -> list[tuple[float, floa
         (x + radius * 0.87, y + radius * 0.5),
         (x - radius * 0.87, y + radius * 0.5),
     ]
+
+
+def diamond_points(x: float, y: float, radius: float) -> list[tuple[float, float]]:
+    """The four vertices of a diamond."""
+    return [(x, y - radius), (x + radius, y), (x, y + radius), (x - radius, y)]
+
+
+def right_triangle_points(x: float, y: float, radius: float) -> list[tuple[float, float]]:
+    """The three vertices of a triangle pointing right."""
+    return [
+        (x + radius, y),
+        (x - radius * 0.5, y + radius * 0.87),
+        (x - radius * 0.5, y - radius * 0.87),
+    ]
+
+
+_SHAPES = {
+    "star": star_points,
+    "triangle-up": triangle_points,
+    "diamond": diamond_points,
+    "triangle-right": right_triangle_points,
+}

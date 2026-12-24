@@ -163,3 +163,10 @@ not pass. A normal case's lane goal that the scene gives nothing to judge (no bl
 vehicle, say) leaves margin's verdict.
 `summary.md` counts runs per model, label and level. A results file of another shape
 stops the command with its path.
+
+`--margin-chart margins.png` also draws the margin cases: one row per case and one dot per model
+at the run's smallest distance above the line of a road user that counted (the smallest
+`distance_m - line_m` of margin's `road_users` records), against a rule at the line. A run its
+judge failed is a diamond with a dark halo, a run without a verdict a square, and a run more than
+5 m above its line a triangle at the right edge. A model that did not run the case, or whose run
+had no road user that counted, is named beside the row. The chart tells up to four models apart.

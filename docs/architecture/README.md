@@ -93,7 +93,7 @@ the packages inside it need not sit together: `data` (the modules directly in `d
 | `database/catalog` | The Parquet catalog of scenes |
 | `database` | Checks across the audit store and the catalog |
 | `viz` | Planning video and the display camera: `display_camera.py` picks the front camera of a Scene for display |
-| `viz/render` | The PIL renderer; `camera_projection.py` projects points into a camera image |
+| `viz/render` | The PIL renderer; `camera_projection.py` projects points into a camera image, and `chart.py` draws line and dot charts in the look of the frames |
 | `drivers` | The driver contract (`contract.py`: the `Driver` protocol and its capabilities, `ModelDriver`, `SessionDriver`, `Planner`, `PlannerDataAdapter`, `observation`), the constant-velocity baseline and the stored-plan driver |
 | `sim/proposals` | The EPDMS rollout |
 | `sim` | Scene observations, borders and vehicle kinematics |
@@ -108,7 +108,7 @@ the packages inside it need not sit together: `data` (the modules directly in `d
 | `evaluation/runtime` | What every job runs with: Driver and evaluator construction, failure bisection, result records, model and scoring identity |
 | `evaluation/open_loop/datalist` | Stored windows and anchor selections shared by inference and reference replay |
 | `evaluation` | The latency job and the [evaluation recording format](../evaluation-runs.md) |
-| `evaluation/closed_loop` | Batched rollouts, scenario selection and joining executions to a reference |
+| `evaluation/closed_loop` | Batched rollouts, scenario selection and joining executions to a reference; `charts.py` draws margin results and rollout traces with `viz/render/chart.py` |
 | `evaluation/runner` | Batch scoring, per-metric aggregation and the [recorded evaluation report](../evaluation-runs.md) |
 | `evaluation/closed_loop/executed_scenes` | Compare multiple executions using the shared runner and combine scenario verdicts |
 | `evaluation/open_loop` | Open-loop jobs that run inference and call the shared scoring layer |

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
+from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,7 @@ import numpy as np
 from t4scene.data.camera import Camera, Cameras
 
 from e2e_devkit.cli.options import fail, output_path, parse_named_paths
+from e2e_devkit.common.artifact_io import write_bytes_atomic
 from e2e_devkit.common.timestamps import NOMINAL_RATE_HZ, ns_to_s
 from e2e_devkit.data.t4.datalists import AnchorDataList, RangeDataList, load_data_list
 from e2e_devkit.data.t4.stored import SensorRequest
@@ -54,6 +56,17 @@ def _render_rollouts(
         label: event_onsets(torch.tensor([trace.collisions]))[0].nonzero()[:, 0].tolist()
         for label, trace in traces.items()
     }
+    if args.chart is not None:
+        from e2e_devkit.evaluation.closed_loop.charts import rollout_chart
+
+        try:
+            chart = rollout_chart(traces, onsets, f"{scene_dir} from row {lead.start_row}")
+        except ValueError as problem:
+            fail(f"--chart: {problem}")
+        buffer = BytesIO()
+        chart.save(buffer, format="PNG")
+        write_bytes_atomic(args.chart, buffer.getvalue())
+        print(args.chart)
     first, last = lead.start_row + min(lead.served), lead.start_row + max(lead.served)
     selected_rows = (
         {(ref.scene_id, ref.start_row, ref.stop) for ref in listing}
@@ -130,6 +143,14 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             " in the first's recorded world, so they must have been served the same recorded rows (a replayer"
             " serves them by time), and a ghost whose episode ended stays at its last pose, labelled (ended);"
             " every trace must be an episode of --scene in the data list"
+        ),
+    )
+    parser.add_argument(
+        "--chart",
+        type=output_path,
+        help=(
+            "with --rollout, also write a .png of line panels: each rollout's speed, road-border"
+            " distance and distance to the recorded path over its ticks"
         ),
     )
     parser.add_argument("--camera", help="defaults to the geometrically forward-facing camera")
@@ -244,6 +265,8 @@ def run(args: argparse.Namespace) -> int:
     scene_dir = args.scene or (listing.scene_dirs[0] if len(listing.scene_dirs) == 1 else None)
     if scene_dir not in listing.scene_dirs:
         fail("specify --scene with an exact scene_dir present in the data list")
+    if args.chart is not None and (not args.rollout or args.chart.suffix.lower() != ".png"):
+        fail("--chart draws --rollout traces: give --rollout and a .png --chart")
     if args.rollout:
         return _render_rollouts(args, listing, scene_dir)
     if not isinstance(listing, AnchorDataList):

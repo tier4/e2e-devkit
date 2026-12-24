@@ -29,6 +29,8 @@ LIDAR = "#7b8794"
 #: One colour per compared model, in order: a plan in a picture of several models.
 SERIES = ("#d95926", "#3987e5", "#56bd6a", "#c484e0")
 NOTES_EDGE = "#90a4ae"
+#: Secondary text: chart notes and footnotes.
+MUTED_TEXT = "#5f6b7a"
 DISTANCE_LINE = "#263238"
 NEIGHBOR_LINE = "#c62828"
 PEDESTRIAN = "#7e57c2"
@@ -73,12 +75,18 @@ class Fill:
 
 @dataclass(frozen=True)
 class Marker:
-    """Point style; `symbol` is `circle`, `square`, `triangle-up` or `star`, one or one per point."""
+    """Point style: `size` is the radius in pixels.
+
+    `symbol` is `circle`, `square`, `diamond`, `star`, `triangle-up` or `triangle-right`, one or one
+    per point. The edge, drawn inside, is `edge_width` pixels wide (times the supersampling, rounded
+    down).
+    """
 
     size: float
     color: str
     symbol: str | Sequence[str] = "circle"
     edge: str | None = None
+    edge_width: float = 0.5
 
 
 @dataclass(frozen=True)
