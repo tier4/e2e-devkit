@@ -134,6 +134,14 @@ def test_lidar_reader_rejects_corrupt_index_entry(tmp_path):
         T4LidarPackReader(path)
 
 
+@pytest.mark.parametrize("size", [0, 10])
+def test_a_pack_cut_off_to_a_few_bytes_is_not_a_pack(tmp_path, size):
+    path = tmp_path / "LIDAR_CONCAT.pack"
+    path.write_bytes(b"T4PACK\x00\x01\x00\x00"[:size])
+    with pytest.raises(ValueError, match="not a T4 LiDAR pack"):
+        T4LidarPackReader(path)
+
+
 def test_valid_window_centers_all_false_has_no_rows():
     assert list(valid_window_centers(N_FRAMES, np.zeros(N_FRAMES, bool))) == []
 

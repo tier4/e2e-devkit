@@ -119,6 +119,17 @@ def test_a_mapped_mp4_is_readable_and_jpeg_wins(tmp_path, monkeypatch):
     assert isinstance(open_camera_source(scene, "CAM_FRONT", OUTPUT_HW), JpegDirectorySource)
 
 
+def test_an_unreadable_manifest_or_camera_directory_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(camera_source, "_video_readable", lambda: True)
+    scene = _scene(tmp_path, {})
+    (scene / "compression_manifest.json").write_text('{"cameras": ')
+    with pytest.raises(CameraSourceError, match="cannot be read .*Expecting value"):
+        open_camera_source(scene, "CAM_FRONT", OUTPUT_HW)
+    # A directory that cannot be listed is not a camera without frames.
+    with pytest.raises(FileNotFoundError):
+        JpegDirectorySource("CAM_FRONT", tmp_path / "gone", OUTPUT_HW)
+
+
 @pytest.mark.parametrize(
     "cameras",
     [["CAM_FRONT"], {"CAM_FRONT": NAMES}, {"CAM_FRONT": {"frames": "00000.jpg"}}]

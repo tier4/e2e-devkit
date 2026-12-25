@@ -20,6 +20,9 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- Damaged sensor files are named: a LiDAR pack cut off to a few bytes is `not a T4 LiDAR pack`
+  instead of an `OSError`, an mp4 camera whose `compression_manifest.json` cannot be read says why,
+  and a camera directory that cannot be listed raises instead of reading as one without frames.
 
 ## 0.4.0 - 2026-12-23
 
