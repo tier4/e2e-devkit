@@ -22,7 +22,6 @@ class EgoReadout:
     speed: float
     yaw_rate: float = 0.0
     turn_indicator: int = 0
-    accel: float | None = None
 
 
 @dataclass(frozen=True)
@@ -90,9 +89,8 @@ def no_polys() -> PolySet:
 class FramePayload:
     """Everything the layers draw, in world coordinates as CPU float64 tensors.
 
-    `ego_plan` and `recorded_future` are `(T, 4)`, `goal` and `recorded_ego` are `(4,)`, and each
-    distance line runs from a point `(2,)` to a point `(2,)`. Crosswalks, object footprints and
-    notes come from a T4Scene only.
+    `ego_plan` and `recorded_future` are `(T, 4)`, `goal` and `recorded_ego` are `(4,)`.
+    Crosswalks, object footprints and notes come from a T4Scene only.
     """
 
     ego: EgoReadout
@@ -107,7 +105,6 @@ class FramePayload:
     recorded_future: torch.Tensor | None = None
     goal: torch.Tensor | None = None
     recorded_ego: torch.Tensor | None = None
-    distance_lines: dict[str, tuple[torch.Tensor, torch.Tensor]] = field(default_factory=dict)
     title: str = ""
     view_half_m: float = VIEW_HALF_M
     crosswalks: PolySet = field(default_factory=no_polys)
@@ -132,11 +129,9 @@ def stride_steps(count: int, stride: int) -> list[int]:
 
 
 def readout_line(ego: EgoReadout, goal: torch.Tensor | None) -> str:
-    """The ego state line under the title; the acceleration only when known."""
-    accel = "" if ego.accel is None else f"a={ego.accel:+.2f} m/s²  "
+    """The ego state line under the title."""
     text = (
         f"ego  v={ego.speed:.1f} m/s ({ego.speed * 3.6:.0f} km/h)  "
-        f"{accel}"
         f"yawrate={math.degrees(ego.yaw_rate):+.1f}°/s  "
         f"turn={TurnIndicator(ego.turn_indicator).name}"
     )

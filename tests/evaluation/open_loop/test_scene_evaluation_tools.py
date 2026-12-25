@@ -1256,9 +1256,8 @@ def test_explicit_report_groups_combine_samples_across_recordings():
 def png_pixel(image, payload, xy):
     """The RGB of the case PNG pixel that holds the anchor-frame point `xy`."""
     from e2e_devkit.viz.render.canvas import SUPERSAMPLE, PilCanvas
-    from e2e_devkit.viz.render.style import RenderOptions
 
-    canvas = PilCanvas(payload, RenderOptions(view_half_m=payload.view_half_m))
+    canvas = PilCanvas(payload)
     column, row = canvas.px(np.asarray(xy, dtype=np.float64)) / SUPERSAMPLE
     return np.array(image.getpixel((int(column), int(row))), dtype=float)
 

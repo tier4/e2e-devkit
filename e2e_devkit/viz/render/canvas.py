@@ -19,12 +19,13 @@ from PIL import Image, ImageDraw, ImageFont
 from e2e_devkit.geometry.segments import MIN_SEGMENT_M
 from e2e_devkit.viz.render import style
 from e2e_devkit.viz.render.payload import FramePayload
-from e2e_devkit.viz.render.style import Fill, Font, Marker, Pen, RenderOptions
+from e2e_devkit.viz.render.style import Fill, Font, Marker, Pen
 
 Array = NDArray[Any]
 FontFace = ImageFont.FreeTypeFont | ImageFont.ImageFont
 SIZE = 800
 SUPERSAMPLE = 2
+GRID_M = 20.0
 MARGIN_LEFT = 70
 MARGIN_TOP = 85
 MARGIN_RIGHT = 20
@@ -80,14 +81,13 @@ def text(
 class PilCanvas:
     """A square plot of the payload's viewport around the ego, rasterized to a PNG."""
 
-    def __init__(self, payload: FramePayload, options: RenderOptions) -> None:
+    def __init__(self, payload: FramePayload) -> None:
         """Start the page, its axes and grid, and the scene layer drawn over them."""
-        self.options = options
         self.s = SUPERSAMPLE
         self.image = Image.new("RGB", (SIZE * self.s, SIZE * self.s), rgb(style.BACKGROUND))
         self.draw = ImageDraw.Draw(self.image)
         self.blend = ImageDraw.Draw(self.image, "RGBA")
-        half = options.view_half_m or payload.view_half_m
+        half = payload.view_half_m
         plot = min(
             (SIZE - MARGIN_LEFT - MARGIN_RIGHT) * self.s,
             (SIZE - MARGIN_TOP - MARGIN_BOTTOM) * self.s,
@@ -97,8 +97,7 @@ class PilCanvas:
         self.west, self.north = payload.ego.x - half, payload.ego.y + half
         self.half = half
         self.box = (self.x0, self.y0, self.x0 + plot, self.y0 + plot)
-        if options.axes:
-            self._axes()
+        self._axes()
         self._scene: Image.Image | None = Image.new("RGBA", self.image.size, (0, 0, 0, 0))
         self.draw = self.blend = ImageDraw.Draw(self._scene, "RGBA")
 
@@ -118,13 +117,12 @@ class PilCanvas:
         """The plot ground, its grid and tick labels, under the scene."""
         self.draw.rectangle(self.box, fill=rgb(style.AXES))
         grid = rgba(style.GRID, 0.4)
-        step = self.options.grid_m
         west, south = self.west, self.north - 2 * self.half
-        for value in np.arange(math.ceil(west / step) * step, west + 2 * self.half, step):
+        for value in np.arange(math.ceil(west / GRID_M) * GRID_M, west + 2 * self.half, GRID_M):
             x = float(self.px(np.array([value, 0.0]))[0])
             self.blend.line([(x, self.box[1]), (x, self.box[3])], fill=grid, width=self.s)
             self._label((x, self.box[3] + 6 * self.s), f"{value:.0f}", "ma")
-        for value in np.arange(math.ceil(south / step) * step, south + 2 * self.half, step):
+        for value in np.arange(math.ceil(south / GRID_M) * GRID_M, south + 2 * self.half, GRID_M):
             y = float(self.px(np.array([0.0, value]))[1])
             self.blend.line([(self.box[0], y), (self.box[2], y)], fill=grid, width=self.s)
             self._label((self.box[0] - 6 * self.s, y), f"{value:.0f}", "rm")
@@ -322,8 +320,7 @@ class PilCanvas:
     def finish(self) -> None:
         """Composite the scene and draw the box outline and axis titles over it."""
         self._paste_scene()
-        if self.options.axes:
-            self._frame_and_titles()
+        self._frame_and_titles()
 
     def output(self) -> Image.Image:
         """The image at output size."""
