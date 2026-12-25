@@ -184,7 +184,9 @@ inference, then scores the retained Scenes. Set `recording: portable` or
 `recording: reference` to [save a run for independent scoring](evaluation-runs.md).
 The default skips recording. An existing [plan directory](#score-stored-plans)
 can also supply predictions. A failed case remains an individual
-scoring error; other cases can still be scored.
+scoring error; other cases can still be scored. The command then finishes the report, logs which
+evaluators lost cases and exits with code 1. A rank started with `--rank`/`--world-size` leaves
+that to the merge.
 
 `case_policy` optionally delegates evaluator selection and output naming to the calling
 application, `span_policy` the span each sample is judged over from its anchor time, and
@@ -311,7 +313,10 @@ Case records are authoritative and contain failures as well as successes.
 Detail files are successful evaluator outputs, not the denominator of the run.
 Summaries expose expected/completed/error/pass/fail/unjudged counts, evaluator
 aggregates and caller-defined groups. Group denominators
-are independent because tags can overlap.
+are independent because tags can overlap. `evaluator_counts` gives, for every configured
+evaluator, how many of its cases it `scored`, failed on (`errors`) or got no Scene or valid plan
+for (`unavailable`), as `summary` does in the report of `t4e2e evaluate`. An evaluator without any
+scored case is named only there.
 
 ## Parallel execution
 

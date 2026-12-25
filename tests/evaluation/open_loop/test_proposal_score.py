@@ -161,7 +161,7 @@ def test_comfort_history_after_a_failed_window(tmp_path, monkeypatch, failure):
     config = settings(tmp_path)
     config["source"].pop("kwargs")
     config["evaluators"] = {"epdms": config["evaluators"]["epdms"]}
-    job.run(SceneOpenLoopConfig(**config, output=str(tmp_path), recording="portable"))
+    live = job.run(SceneOpenLoopConfig(**config, output=str(tmp_path), recording="portable"))
     rank = tmp_path / "rank-0"
     first, failed, last = case_records(rank).values()
     assert not first["errors"] and not last["errors"]
@@ -172,6 +172,9 @@ def test_comfort_history_after_a_failed_window(tmp_path, monkeypatch, failure):
     metrics = last["evaluators"]["epdms"]["metrics"]
     assert ("extended_comfort" in metrics) == (failure == "same_recording")
     assert metrics == replay["cases"][-1]["evaluators"]["epdms"][0]["metrics"]
+    counts = live["evaluator_counts"]["epdms"]
+    assert counts == {"scored": 2, "errors": 0, "unavailable": 1}
+    assert counts.items() <= replay["summary"]["epdms"].items()
 
 
 def test_invalid_yaml_and_unsupported_evaluators_fail_before_opening_source(tmp_path, monkeypatch):
@@ -334,10 +337,10 @@ def test_protobuf_previous_observations_infer_and_merge(
     }
     path = tmp_path / "evaluation.yaml"
     path.write_text(yaml.safe_dump(config))
-    assert main([str(path), "--output-dir", str(output)]) == 0
-    assert main([str(path), "--output-dir", str(output), "--action", "merge"]) == 0
-    expected = json.loads((output / "report.json").read_text())
     errors = int(invalid_age_ns is not None)
+    assert main([str(path), "--output-dir", str(output)]) == errors
+    assert main([str(path), "--output-dir", str(output), "--action", "merge"]) == errors
+    expected = json.loads((output / "report.json").read_text())
     assert expected["errors"] == errors
     assert expected["completed"] == 3
     assert expected["groups"]["all"]["epdms"]["num_scenes"] == 3 - errors
