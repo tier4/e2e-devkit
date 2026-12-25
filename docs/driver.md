@@ -601,7 +601,9 @@ An inference failure remains primary if cleanup also fails.
 
 `Planner` and `TorchPlanner` live in `drivers/contract.py` with the rest of the driver contract. Torch is a core dependency.
 Subclass `TorchPlanner` with `load_model()` and `run(model, batch)`; optionally override
-`prepare_batch` for device placement or model-specific sampling noise. Loading is lazy,
+`prepare_batch` for device placement or model-specific sampling noise. Its `device` goes through
+`common.devices.resolve_device`; the default `auto` is this process's GPU when CUDA is available,
+else the CPU. Loading is lazy,
 and `run` executes under `torch.inference_mode`. Model weights and runtime cleanup
 remain model/caller-owned. Closing a rollout session only invokes its lifecycle hook.
 

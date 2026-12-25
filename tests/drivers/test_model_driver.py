@@ -91,6 +91,23 @@ def test_torch_planner_loads_once_without_owning_adapter():
     assert not hasattr(model, "adapter")
 
 
+def test_a_torch_planner_takes_its_device_as_every_component_does():
+    from e2e_devkit.common.devices import resolve_device
+    from e2e_devkit.drivers.contract import TorchPlanner
+
+    class TorchModel(TorchPlanner):
+        def load_model(self):
+            raise NotImplementedError
+
+        def run(self, model, batch):
+            raise NotImplementedError
+
+    assert TorchModel("auto").device == TorchModel().device == resolve_device("auto")
+    assert TorchModel("cpu").device.type == "cpu"
+    with pytest.raises(ValueError, match="is not a torch device"):
+        TorchModel("gpu")
+
+
 def test_batched_open_loop_factory_returns_driver(tmp_path):
     from e2e_devkit.evaluation.open_loop.runner import (
         OpenLoopCase,
