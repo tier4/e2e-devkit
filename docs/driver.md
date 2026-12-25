@@ -218,7 +218,7 @@ the observation can use it only at its recorded ego pose.
   Every record of `mined.jsonl` has `route`, `scene`, `start_row` (the row the data list asked for),
   `model_start_row` (the row frame 0 is served from: later than `start_row` when the driver needs
   tracked objects and the recording has none yet), `driven_m` (the distance driven up to the offence,
-  or over the whole episode without one) and `outcome`:
+  or over the whole episode without one, without the jumps of a teleport) and `outcome`:
 
   | `outcome` | Meaning | Further fields |
   | --- | --- | --- |

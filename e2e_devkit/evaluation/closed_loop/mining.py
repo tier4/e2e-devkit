@@ -26,8 +26,8 @@ from typing import Any
 import torch
 
 from e2e_devkit.common.validation import require_float, require_int, require_mapping
+from e2e_devkit.evaluation.closed_loop.segments import driven_distance
 from e2e_devkit.evaluation.contacts.collisions import ContactKind
-from e2e_devkit.geometry.polylines import segment_lengths
 from e2e_devkit.sim.batched.metrics import NEAR_MISS_M
 
 OFFENCES = ("collision", "road_border")
@@ -152,7 +152,7 @@ def mined_records(
     - for a collision, the contact kind and whether it is the ego's fault: the judge's verdict on
       the first contact of the track it overlaps on the offence tick (``NONE`` and not at fault
       without one);
-    - the distance driven up to the offence;
+    - the distance driven up to the offence, without the jumps of a teleport;
     - the frames credited with it, each with its tick, the episode frame served, that frame's
       recorded row, the simulated ego's pose ``[x, y, cos, sin]`` and speed on that tick and the
       recorded ego's pose at that frame (the simulator's frame).
@@ -163,10 +163,11 @@ def mined_records(
     tick, kind, unclean = first_offences(results, from_tick, rules)
     active = results["active"]
     ticks = torch.arange(active.shape[1], device=active.device)
-    driven = (
-        segment_lengths(results["pose"][..., :2].double())
-        * (active[:, 1:] & ((tick[:, None] < 0) | (ticks[1:] <= tick[:, None])))
-    ).sum(-1)
+    driven = driven_distance(
+        results["pose"].double(),
+        active & ((tick[:, None] < 0) | (ticks <= tick[:, None])),
+        results["teleported"],
+    )
     on_offence = tick.clamp(min=0)[:, None]
     contact = results["overlap_kind"].to(ticks.device).gather(1, on_offence)[:, 0]
     at_fault = results["overlap_at_fault"].to(ticks.device).gather(1, on_offence)[:, 0]

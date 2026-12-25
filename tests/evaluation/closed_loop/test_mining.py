@@ -36,6 +36,7 @@ def _results(rows: int) -> dict[str, torch.Tensor]:
         "frame": torch.arange(TICKS).expand(rows, TICKS).clone(),
         "overlap_kind": torch.zeros(rows, TICKS, dtype=torch.long),
         "overlap_at_fault": torch.zeros(rows, TICKS, dtype=torch.bool),
+        "teleported": torch.zeros(rows, TICKS, dtype=torch.bool),
     }
 
 
@@ -517,3 +518,18 @@ def test_label_settings_are_checked_before_any_rollout(tmp_path) -> None:
     ):
         with pytest.raises(ValueError, match=message):
             build_job(config | {"mining": {"label": label}}, "cpu")
+
+
+def test_the_driven_distance_leaves_out_the_jumps_of_the_simulator(tmp_path) -> None:
+    """The simulator moves on an ego that only stands, which has then driven no distance."""
+    record, _, _ = _mine_drifting(
+        tmp_path,
+        driver={
+            "factory": "tests.fixtures.closed_loop:drifting_driver",
+            "kwargs": {"lateral_mps": 0.0, "forward_mps": 0.0},
+        },
+        simulator={"replan_steps": 1, "goal_reach_m": 0.5, "episode_s": 8.0},
+    )
+    (row,) = map(json.loads, (tmp_path / "out/segments.jsonl").read_text().splitlines())
+    assert row["reproducer"]["snap_count"] > 0
+    assert (record["driven_m"], row["progress_m"]) == (0.0, 0.0)
