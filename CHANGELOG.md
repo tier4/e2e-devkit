@@ -14,6 +14,10 @@ What users of the devkit will notice in each release, newest first.
   whichever planner was scored. PDMS and EPDMS change where the two speeds differ: results from
   earlier versions are not comparable. The metrics of the simulated plan now need one row of
   history before the anchor.
+- Mining's `border_margin_m` defaults to 0 m instead of 0.1 m: a route's road-border offence, and with
+  it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
+  `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
+  now counts as within the margin.
 
 ## 0.4.0 - 2026-12-23
 
