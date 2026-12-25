@@ -124,6 +124,15 @@ def test_index_and_lists_resolve_the_same_map_resources_without_scene_reads(tmp_
                 assert source.osm_resource(generated_id) == resource
                 assert source.osm_resource("unselected@1@0123456789ab") is None
                 assert source.osm_resource("unknown") is None
+    dataset = ranges.range_index
+    for scene_id in ("drive", generated_id):
+        assert dataset.osm_resource(scene_id) == resource
+    assert dataset.osm_resource("unselected@1@0123456789ab") is None
+    assert dataset.osm_resource("unknown") is None
+    del dataset.osm_companions[snapshot]
+    assert dataset.osm_resource("drive") is None
+    dataset.by_id["drive"]["map_id"] = None
+    assert dataset.osm_resource("drive") is None
 
 
 @pytest.mark.parametrize("recording_id", ["physical-bag", None])

@@ -469,6 +469,38 @@ def test_a_list_regenerated_with_other_anchor_rows_is_another_input_even_when_to
         merge_ranks(ranks, tmp_path / "merged")
 
 
+def test_a_driver_reads_the_stored_osm_of_the_scenes_it_drives(tmp_path, monkeypatch):
+    pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
+    from t4scene.protobuf import t4_scene_pb2 as pb
+
+    from e2e_devkit.evaluation.closed_loop import job
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing = tmp_path / "list.json"
+    closed_loop_listing(tmp_path, 1).write(listing)
+    driver, bound = forward_driver(), []
+    monkeypatch.setattr(driver, "bind_map_resources", bound.append, raising=False)
+    monkeypatch.setattr(job, "build_driver", lambda spec, device: driver)
+    source, rules = job.build_job(_rank_config(listing), "cpu")
+    drive, driven = driver.drive_batch, []
+
+    def driving(scenes, sessions):
+        driven.extend(scene.scene_metadata.scene_id for scene in scenes)
+        return drive(scenes, sessions)
+
+    monkeypatch.setattr(driver, "drive_batch", driving)
+    job.run_rank(source, rules, tmp_path / "run", 0, 1)
+
+    (loader,), dataset = bound, source.dataset
+    osm, snapshot = pb.MapResource(sha256="b" * 64, encoding=pb.MapResource.LANELET2_OSM), "a" * 64
+    (dataset.root / "maps").mkdir(exist_ok=True)
+    (dataset.root / f"maps/{osm.sha256}.pb").write_bytes(osm.SerializeToString())
+    (sample,) = dataset.by_id.values()
+    sample["map_id"] = snapshot
+    dataset.maps[snapshot], dataset.osm_companions[snapshot] = f"maps/{snapshot}.pb", osm.sha256
+    assert driven and all(loader(scene_id) == osm for scene_id in driven)
+
+
 def test_a_rank_starts_when_another_ranks_recording_is_missing(tmp_path):
     """Only a rank's own recordings are opened, even when the index has no `first_frame` to avoid
     it.
