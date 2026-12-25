@@ -342,7 +342,7 @@ dev = [
     { name = "opencv-python-headless", specifier = ">=4.8" },
     { name = "pytest", specifier = ">=9.0.3,<10" },
     { name = "ruff", specifier = ">=0.8" },
-    { name = "setuptools-scm", specifier = ">=8" },
+    { name = "setuptools-scm", specifier = ">=10.0.2" },
 ]
 torch-default = [{ name = "torch", specifier = ">=2.1", index = "https://pypi.org/simple", conflict = { package = "e2e-devkit", group = "torch-default" } }]
 

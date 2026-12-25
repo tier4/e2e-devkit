@@ -2,16 +2,11 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
-from setuptools_scm import get_version
-
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,8 +62,10 @@ def test_package_baseline_ignores_fixture_tags(tagged_sdk, tmp_path):
 
 def test_sdk_version_ignores_fixture_tags(tagged_sdk):
     repo, on_release = tagged_sdk
-    config = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["setuptools_scm"]
-    version = get_version(root=repo, **config)
+    config = ROOT / "pyproject.toml"
+    version = subprocess.check_output(
+        [sys.executable, "-m", "setuptools_scm", "--root", repo, "--config", config], text=True
+    ).strip()
     if on_release:
         assert version == "0.3.0"
     else:
