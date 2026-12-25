@@ -122,20 +122,20 @@ def test_a_rank_sizes_its_threads_from_its_own_share(tmp_path: Path, monkeypatch
     # As in a launcher that itself runs in a rank that shares its CPUs.
     monkeypatch.setenv(RANKS_SHARING_CPUS, "3")
     code = (
-        "import os, pathlib, sys, torch; from e2e_devkit.common.parallel import usable_cpus;"
+        "import os, pathlib, sys, torch; from e2e_devkit.common.parallel import burst_cpus, usable_cpus;"
         "pathlib.Path(sys.argv[1] + os.environ['RANK']).write_text("
-        "f'{usable_cpus()} {torch.get_num_threads()}')"
+        "f'{usable_cpus()} {torch.get_num_threads()} {burst_cpus()}')"
     )
-    result = LocalDistributedLauncher(
-        tmp_path / "run", world_size=len(devices), devices=devices
-    ).run([sys.executable, "-c", code, str(tmp_path / "seen")])
+    launcher = LocalDistributedLauncher(tmp_path / "run", world_size=len(devices), devices=devices)
+    result = launcher.run([sys.executable, "-c", code, str(tmp_path / "seen")])
     assert result.status == "completed"
     share = len(os.sched_getaffinity(0)) // len(devices)
     for rank, device in enumerate(devices):
-        usable, threads = map(int, (tmp_path / f"seen{rank}").read_text().split())
+        usable, threads, burst = map(int, (tmp_path / f"seen{rank}").read_text().split())
         assert usable in (share, share + 1) and threads <= usable
         if devices.count(device) > 1:
             assert threads == usable
+        assert burst == len(launcher.rank_cpus(rank))
 
 
 @pytest.mark.skipif(len(os.sched_getaffinity(0)) < 2, reason="needs two CPUs to split")
