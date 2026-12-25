@@ -9,6 +9,8 @@ What users of the devkit will notice in each release, newest first.
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a
   rank also starts with `OMP_NUM_THREADS` set to that share, unless you set it yourself; every OpenMP
   and BLAS library in it follows it.
+- `t4e2e database catalog build` and `refresh` refuse a dataset root that is missing or holds no scene.
+  They used to publish an empty catalog in place of the current one.
 - `evaluate-closed-loop` gives a driver that implements `BindsMapResources` the dataset's stored
   Lanelet2 OSM, as `evaluate-scene-open-loop` already did.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's

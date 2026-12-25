@@ -139,6 +139,25 @@ class TestBuildStaging:
             assert catalog.manifest["rows"]["scene"] == 1
         assert not list(out.parent.glob(".catalog.staging.*"))
 
+    @pytest.mark.parametrize(
+        ("moved", "globs", "message"),
+        [(True, None, "is not a directory"), (False, ("other/*",), "no scene")],
+        ids=["the root is gone", "nothing matches"],
+    )
+    def test_a_build_without_scenes_is_refused_and_keeps_the_published_catalog(
+        self, tmp_path, moved, globs, message
+    ):
+        root, out = tmp_path / "root", tmp_path / "catalog"
+        make_scene(root)
+        build(root, out)
+        published = resolve(out)
+        if moved:
+            root.rename(tmp_path / "elsewhere")
+        with pytest.raises(FileNotFoundError, match=message):
+            build(root, out, globs=globs)
+        assert resolve(out) == published
+        assert version_dirs(out) == [published]
+
     def test_failed_rebuild_removes_staging_and_preserves_published_catalog(
         self, mutable_catalog, tmp_path, monkeypatch
     ):
