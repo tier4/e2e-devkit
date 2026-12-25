@@ -471,6 +471,7 @@ dataset supplies file, map, sensor and content identities.
 The run selects rows 30, 35 and 40. Python callers with an indexed range dataset
 can use `AnchorDataList.from_dataset(index, rows, manifest=...)`.
 The `temporal` setting chooses the consumed window independently of the stored range.
+Writing and loading a list refuse one with no rows, a repeated row or a centre outside its recording.
 
 Training anchor lists bind a Dataset. Rebuild catalogs that predate Dataset
 registration before generating new lists.
