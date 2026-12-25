@@ -10,15 +10,17 @@ Require the GitHub Actions `ci` check on `main` and `dev`, with the branch up to
 before merging; the setting lives in the repository, not in the workflow files.
 The `ci` job runs even when prerequisites fail and rejects failed, cancelled
 and unexpectedly skipped prerequisites. A successful plan explicitly permits
-runtime jobs to skip only for a known documentation-only PR. Missing or invalid
-plans fail the gate too. Do not require individual matrix cells: `ci` aggregates
-static checks, every Python shard, the installed package, ROS, and recorded data.
+runtime jobs to skip only for a known documentation-only PR, which runs `docs`
+in their place. Missing or invalid plans fail the gate too. Do not require individual
+matrix cells: `ci` aggregates static checks, `docs`, every Python shard, the installed
+package, ROS, and recorded data.
 
 ## What runs
 
 | Job | Contract |
 | --- | --- |
 | static | Ruff and checksum-verified actionlint; development tools only |
+| docs | Documentation-only PRs: the tests of what the Markdown files name (`tests/test_doc_imports.py`); every other run has them in its Python shards |
 | Python 3.12 (3 shards) | All extras, mypy, CPU regression; deptry and required synthetic-data integration once; one-off checks run in shard 1 |
 | package | Build the sdist and wheel, install into a fresh environment without any extra, and exercise the T4Scene dataset API, import every module (a module may fail only on a module of an extra or of ROS, which `t4e2e` answers with the install) and run every command's `--help` outside the checkout |
 | ros | The official `ros:jazzy-ros-base` container (Ubuntu 24.04, pinned by digest), system Python 3.12, ROS Jazzy and pinned Autoware messages; actual bag tests must pass without skips |
@@ -27,9 +29,9 @@ static checks, every Python shard, the installed package, ROS, and recorded data
 The plan always runs static checks. Only `README.md`,
 `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `SECURITY.md`,
 `CHANGELOG.md`, `CODE_OF_CONDUCT.md`, and documentation (`.md`, `.rst`, `.png`, `.jpg`, `.svg`) under
-`docs/` qualify for the shorter PR run. Mixed changes, deletions outside that
-allowlist, executable documentation, unknown paths, and an empty diff run the
-entire suite. Renames consider both paths. Source, tests, fixtures,
+`docs/` qualify for the shorter PR run: static checks and `docs`. Mixed changes,
+deletions outside that allowlist, executable documentation, unknown paths, and an empty
+diff run the entire suite. Renames consider both paths. Source, tests, fixtures,
 dependencies and workflow changes all run the full contract because these
 modules share readers and test helpers. Main pushes, merge queues, manual
 runs and releases always run everything. Nightly ROS integration also

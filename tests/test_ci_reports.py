@@ -34,16 +34,16 @@ def test_required_report_rejects_missing_results(tmp_path, body, success):
 
 @pytest.mark.parametrize("status", ["success", "failure", "cancelled", "skipped"])
 @pytest.mark.parametrize("full", ["true", "false"])
-@pytest.mark.parametrize("job", ["plan", "static", "checks", "data"])
+@pytest.mark.parametrize("job", ["plan", "static", "docs", "checks", "data"])
 def test_ci_gate_requires_every_selected_prerequisite(status, full, job):
     workflow = yaml.safe_load(CHECKER.parents[1].joinpath("workflows/quality.yml").read_text())
     gate = workflow["jobs"]["ci"]
     assert gate["if"] == "always()"
     assert set(gate["needs"]) == set(workflow["jobs"]) - {"ci"}
     assert job in gate["needs"]
+    skipped = {"docs"} if full == "true" else set(gate["needs"]) - {"plan", "static", "docs"}
     results = {
-        name: {"result": "success" if full == "true" or name in {"plan", "static"} else "skipped"}
-        for name in gate["needs"]
+        name: {"result": "skipped" if name in skipped else "success"} for name in gate["needs"]
     }
     results["plan"]["outputs"] = {"full": full}
     results[job]["result"] = status
@@ -52,7 +52,7 @@ def test_ci_gate_requires_every_selected_prerequisite(status, full, job):
         capture_output=True,
         env={**os.environ, "RESULTS": json.dumps(results)},
     )
-    expected = "success" if full == "true" or job in {"plan", "static"} else "skipped"
+    expected = "skipped" if job in skipped else "success"
     assert (result.returncode == 0) is (status == expected), result.stderr
 
 
@@ -103,6 +103,13 @@ def test_ci_gate_rejects_missing_or_invalid_selection(full):
 def test_ci_plan_only_skips_known_documentation(paths, event, full):
     planner = runpy.run_path(str(CHECKER.with_name("plan_ci.py")))
     assert planner["needs_full_ci"](paths, event) is full
+
+
+def test_a_documentation_only_pull_request_runs_the_documentation_tests():
+    workflow = yaml.safe_load(CHECKER.parents[1].joinpath("workflows/quality.yml").read_text())
+    docs = workflow["jobs"]["docs"]
+    assert docs["needs"] == "plan" and docs["if"] == "needs.plan.outputs.full == 'false'"
+    assert any("tests/test_doc_imports.py" in step.get("run", "") for step in docs["steps"])
 
 
 def test_workflow_test_paths_exist():
