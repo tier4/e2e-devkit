@@ -12,7 +12,7 @@ What users of the devkit will notice in each release, newest first.
 - `evaluate-closed-loop` gives a driver that implements `BindsMapResources` the dataset's stored
   Lanelet2 OSM, as `evaluate-scene-open-loop` already did.
 - A single-process `evaluate-closed-loop` run that cannot write its report, for example because the disk
-  is full, keeps the rank's files. The merge can then be repeated without rolling out again.
+  is full, keeps the rank's files. `merge_ranks` can then merge them again without a new rollout.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions
