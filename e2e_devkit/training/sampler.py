@@ -13,6 +13,7 @@ import math
 from collections.abc import Sized
 from typing import Any, Iterator, cast
 
+import numpy as np
 import torch
 from torch.utils.data import Dataset, DistributedSampler
 
@@ -45,6 +46,12 @@ class T4DistributedEvalSampler(_Sharded):
     that the sampler is already DDP-sharded. Keeping it as a plain ``Sampler``
     makes Lightning wrap it in a second distributed sampler, silently leaving
     most of the validation set unevaluated.
+
+    With fewer rows than ranks, the last ranks get no rows, because a repeated
+    row would corrupt the manifest. Lightning refuses a loader that is empty on
+    one rank only, so give a rank whose ``len(sampler)`` is 0 the loader
+    ``DataLoader([None], batch_size=None)`` and return ``None`` from
+    ``validation_step`` for its batch, which ``PlanScoreCallback`` skips.
     """
 
     def __init__(
@@ -213,6 +220,12 @@ class T4SceneDistributedSampler(_Sharded):
         self._explicit_block_ranks = block_ranks is not None
         self.block_ranks = self.world_size if block_ranks is None else block_ranks
         self._scene_rows = tuple(grouper())
+        rows = np.fromiter(itertools.chain.from_iterable(self._scene_rows), dtype=np.int64)
+        total = len(cast(Sized, dataset))
+        if not np.array_equal(np.sort(rows), np.arange(total)):
+            raise ValueError(
+                f"scene_groups() must hold each of the dataset's {total} rows exactly once"
+            )
         if repeats is not None:
             self._repeat_rows(repeats)
 
@@ -222,6 +235,9 @@ class T4SceneDistributedSampler(_Sharded):
                 f"{len(repeats)} repeat counts for a dataset of "
                 f"{len(cast(Sized, self.dataset))} rows"
             )
+        counts = np.asarray(repeats)
+        if (counts < 1).any() or (counts % 1).any():
+            raise ValueError("repeat counts must be whole numbers of at least 1")
         self._scene_rows = tuple(
             tuple(rows) + tuple(row for row in rows for _ in range(int(repeats[row]) - 1))
             for rows in self._scene_rows

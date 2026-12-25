@@ -4,6 +4,9 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- `T4SceneDistributedSampler` refuses `scene_groups()` that miss or repeat a row, and repeat
+  counts that are not whole numbers of at least 1. It used to accept both and visit other rows,
+  or other numbers of copies, than asked for.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a
