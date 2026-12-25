@@ -163,7 +163,8 @@ the observation can use it only at its recorded ego pose.
 
 - `input.data_list` is the data list to roll out; `input.center_stride` and `input.max_rows` thin it.
   `input.batch_size` rows are rolled out together (default 32).
-- `driver` is the Driver factory, `{factory: "module:callable", kwargs: {...}}`.
+- `driver` is the Driver factory, `{factory: "module:callable", kwargs: {...}}`. A Driver that implements
+  `BindsMapResources` gets the lookup of the dataset's stored Lanelet2 OSM, by Scene ID.
 - `simulator.perception_mode` is `reproducer` (default) or `replayer`
   ([below](#the-replayer-perception-mode)). A range list may name each span's `perception_mode`
   instead, on every span: each span then runs under its own mode, in batches of one mode, and the
@@ -203,13 +204,14 @@ the observation can use it only at its recorded ego pose.
   [`pass_conditions.yaml`](../e2e_devkit/evaluation/closed_loop/pass_conditions.yaml); a config's own
   `pass_conditions` replaces it whole.
 - `mining` is `{border_margin_m, moving_mps, credit_gap_ticks, credit_width_ticks, label}`; a key left
-  out keeps its default (0.1 m, 1.0 m/s, 15, 15, and the label defaults below). With it the job mines:
+  out keeps its default (0 m, 1.0 m/s, 15, 15, and the label defaults below). With it the job mines:
   it finds each route's first offence, credits the frames before it, repairs the label of every
   credited frame and writes the frames whose repaired label is safe as training Scenes
-  (`mined_scenes/`, below). It writes `mined.jsonl`, one record
-  per route: its first offence (a collision while moving faster than `moving_mps`, or a road-border
-  distance under `border_margin_m`; the collision when both start on one tick) and the frames served
-  from `credit_gap_ticks + credit_width_ticks` ticks before it to `credit_gap_ticks` ticks before it,
+  (`mined_scenes/`, below). It writes `mined.jsonl`, one record per route: its first offence (a
+  collision while moving faster than `moving_mps`, or a road-border distance of at most
+  `border_margin_m`, by default the ego touching or crossing the border, as in the evaluation's
+  `road_border` check; the collision when both start on one tick) and the frames served from
+  `credit_gap_ticks + credit_width_ticks` ticks before it to `credit_gap_ticks` ticks before it,
   both included (`credit_width_ticks + 1` ticks, 1.5 s to 3.0 s before the offence by default), each
   with the simulated and the recorded ego pose. `border_margin_m` is at most 0.5 m, the margin within
   which the rollout measures the road-border distance; a larger value is refused. A config without
@@ -260,7 +262,7 @@ the observation can use it only at its recorded ego pose.
   | `unobserved_agents` | a future row of the label has no object observation, so its clearance cannot be checked (a row observed with no objects passes) |
   | `no_feasible_join` | no merge time gives a join within the limits that ends inside `horizon_s` |
   | `label_near_agent` | a box of the repaired label comes within `agent_clearance_m` of a recorded agent of its step |
-  | `label_near_border` | a box of the repaired label comes within `border_margin_m` of a road border |
+  | `label_near_border` | a box of the repaired label comes within `border_margin_m` of a road border, by default touches or crosses it |
   | `no_recorded_ground` | a step of the label has no recorded segment with a known ground near the recorded row of its time to stand on |
 
   **Training Scenes.** `mined_scenes/` is a Scene dataset (`index.json`, `metadata.json` with a

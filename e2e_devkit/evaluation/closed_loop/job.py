@@ -42,6 +42,7 @@ from e2e_devkit.data.t4.datalists import (
     select_data_list,
 )
 from e2e_devkit.data.t4.writer import SceneDatasetWriter, written_dataset
+from e2e_devkit.drivers.contract import BindsMapResources
 from e2e_devkit.evaluation.closed_loop.label_repair import MINED_SCENES, mined_profile
 from e2e_devkit.evaluation.closed_loop.mining import MiningRules, mpd
 from e2e_devkit.evaluation.closed_loop.summary import (
@@ -561,26 +562,26 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
         "center_stride": spec.get("center_stride"),
         "max_rows": spec.get("max_rows"),
     }
-    return (
-        SceneInput(
-            built,
-            data_list,
-            target,
-            sims,
-            None if named else mode,
-            float(simulator["episode_s"]) if "episode_s" in simulator else None,
-            sensors,
-            executor,
-            traffic_lights,
-            perturbations,
-            batch_size=require_int(
-                spec.get("batch_size", SceneInput.batch_size), "batch_size", minimum=1
-            ),
-            scope=scope,
-            mining=mining,
+    source = SceneInput(
+        built,
+        data_list,
+        target,
+        sims,
+        None if named else mode,
+        float(simulator["episode_s"]) if "episode_s" in simulator else None,
+        sensors,
+        executor,
+        traffic_lights,
+        perturbations,
+        batch_size=require_int(
+            spec.get("batch_size", SceneInput.batch_size), "batch_size", minimum=1
         ),
-        rules,
+        scope=scope,
+        mining=mining,
     )
+    if isinstance(built, BindsMapResources):
+        built.bind_map_resources(source.dataset.osm_resource)
+    return source, rules
 
 
 def _executor_scope(executor: ExecutorSpec) -> dict[str, Any]:

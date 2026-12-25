@@ -47,6 +47,7 @@ from .index import (
     index_from_spec,
     map_paths,
     osm_companions,
+    read_osm_companion,
     sample_metadata,
     storage_root,
     stored_samples,
@@ -78,7 +79,7 @@ def validate_scene_dataset(path: str | Path) -> None:
                     if resource.encoding != pb.MapResource.SIMPLE_LANELET2_SNAPSHOT:
                         raise ValueError(f"{resource_path}: paired primary must be a snapshot")
                     _validate_osm_companion(
-                        store, key, source._read_osm(source._osm_companions[key])
+                        store, key, read_osm_companion(source._root, source._osm_companions[key])
                     )
 
 
@@ -364,15 +365,7 @@ class SceneSource:
         companion = None if key is None else self._osm_companions.get(key)
         if companion is None:
             return None
-        return self._read_osm(companion)
-
-    def _read_osm(self, companion: str) -> pb.MapResource:
-        """Read an indexed Lanelet2 OSM companion by its resource digest."""
-        path = self._root / "maps" / f"{companion}.pb"
-        resource = read_map_resource(path, companion)
-        if resource.encoding != pb.MapResource.LANELET2_OSM:
-            raise ValueError(f"{path}: companion map resource must be OSM")
-        return resource
+        return read_osm_companion(self._root, companion)
 
     def window_index(self, ref: WindowRef | AnchorRef) -> int:
         """Resolve a window or a range anchor against the index without opening a payload."""

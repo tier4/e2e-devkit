@@ -10,10 +10,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from t4scene import SceneMetadata
+from t4scene.protobuf import t4_scene_pb2 as pb
 
 from e2e_devkit.common.artifact_io import fingerprint
 from e2e_devkit.common.validation import require_int
 from e2e_devkit.data.t4.constants import SCENE_INDEX_FORMAT
+from e2e_devkit.data.window_id import parse_window_id
+from e2e_devkit.maps.resources import read_map_resource
 
 if TYPE_CHECKING:
     from t4scene.protobuf import MapResourceStore
@@ -197,6 +200,15 @@ def stored_samples(
     return samples
 
 
+def read_osm_companion(root: Path, companion: str) -> pb.MapResource:
+    """The Lanelet2 OSM resource ``companion`` of the dataset stored under ``root``."""
+    path = root / "maps" / f"{companion}.pb"
+    resource = read_map_resource(path, companion)
+    if resource.encoding != pb.MapResource.LANELET2_OSM:
+        raise ValueError(f"{path}: companion map resource must be OSM")
+    return resource
+
+
 class RangeIndex:
     """Resolve IDs once per selection without loading Scene payloads."""
 
@@ -227,6 +239,21 @@ class RangeIndex:
         if row.get("map_id") is not None and row["map_id"] not in self.maps:
             raise ValueError(f"{scene}: unregistered map")
         return row
+
+    def osm_resource(self, scene_id: str) -> pb.MapResource | None:
+        """The stored Lanelet2 OSM of the map of `scene_id`, a range or a window of one
+        (`window_id`); None if the index lists none, or not the Scene."""
+        scene = scene_id
+        if scene not in self.by_id:
+            try:
+                scene = parse_window_id(scene_id)[0]
+            except ValueError:
+                return None
+            if scene not in self.by_id:
+                return None
+        map_id = self[scene].get("map_id")
+        companion = None if map_id is None else self.osm_companions.get(map_id)
+        return None if companion is None else read_osm_companion(self.root, companion)
 
     def open_scene(
         self, scene: str, maps: MapResourceStore | None = None, *, validate: bool = True

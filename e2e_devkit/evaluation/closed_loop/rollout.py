@@ -28,6 +28,7 @@ from e2e_devkit.common.timestamps import grid_steps, s_to_ns
 from e2e_devkit.common.timing import NO_TIMING, StageTimer
 from e2e_devkit.common.validation import require_mapping
 from e2e_devkit.data.t4.datalists import AnchorDataList, RangeDataList, list_snapshot
+from e2e_devkit.data.t4.index import RangeIndex
 from e2e_devkit.data.t4.stored import NO_SENSORS, SensorRequest, StoredScene
 from e2e_devkit.drivers.contract import Closes, Driver
 from e2e_devkit.evaluation.closed_loop.judging import RowScene, judge_rollout
@@ -215,14 +216,16 @@ class SceneInput:
             self.label_steps(self.mining.label)
 
     @property
+    def dataset(self) -> RangeIndex:
+        """The indexed range dataset the data list reads."""
+        if isinstance(self.data_list, RangeDataList):
+            return self.data_list.range_index
+        return self.data_list.dataset
+
+    @property
     def frame_interval_ns(self) -> int:
-        """The frame interval of the indexed range dataset the data list reads."""
-        index = (
-            self.data_list.range_index
-            if isinstance(self.data_list, RangeDataList)
-            else self.data_list.dataset
-        )
-        return index.interval_ns
+        """The frame interval of the data list's dataset."""
+        return self.dataset.interval_ns
 
     def label_steps(self, label: LabelRules) -> int:
         """The frames of a label of ``label``: its horizon on the input's frame grid, else ValueError."""
