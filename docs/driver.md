@@ -89,7 +89,8 @@ Autoware's perception reproducer does, with its camera payloads at their recorde
 from the recorded base_link to the simulated one (cameras cannot be re-expressed); an ego that stands still
 for 50 ticks searches a wider area for its frame and, 50 ticks later, is placed back on the recording. `replayer` serves the recording on the
 simulation clock instead. Frames are consecutive LiDAR frames of the recording, so a recording must carry
-them, and the tick is their interval.
+them, and the tick is their interval. A row whose own sweep is missing repeats the frame of the row
+before it; its route ends `~r<start_row>`, so the two rows stay apart in the report.
 
 For indexed Scenes use a [range list](../e2e_devkit/data/t4/README.md#fixed-and-variable-lengths).
 Each span defines its start and number of states. Omit `simulator.episode_s`
