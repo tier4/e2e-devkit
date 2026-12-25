@@ -430,6 +430,7 @@ class OracleScorer:
                             scored_states[None],
                             np.arange(scored_states.shape[0], dtype=np.float64)
                             * self.config.interval_s,
+                            "v1",
                         )
                     ).all()
                 )
@@ -592,7 +593,7 @@ def _history_comfort(scene: T4Scene, states: np.ndarray, config: T4NavSimScorerC
         history_states = np.zeros((0, formulas.STATE_SIZE), dtype=np.float64)
     combined = np.concatenate((history_states, states), axis=0)
     times = np.arange(combined.shape[0], dtype=np.float64) * config.interval_s
-    return float(np.asarray(formulas.ego_is_comfortable(combined[None], times)).all())
+    return float(np.asarray(formulas.ego_is_comfortable(combined[None], times, "v2")).all())
 
 
 def _state_poses(states: np.ndarray) -> np.ndarray:

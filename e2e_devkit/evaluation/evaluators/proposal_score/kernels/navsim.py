@@ -522,7 +522,7 @@ def _history_comfort_rows(
         )
         combined = torch.cat((_states_from_poses(local, dt), states[rows]), dim=1)
         times = torch.arange(combined.shape[1], device=states.device, dtype=states.dtype) * dt
-        values[rows] = ego_is_comfortable_torch(combined, times).all(dim=-1).to(states.dtype)
+        values[rows] = ego_is_comfortable_torch(combined, times, "v2").all(dim=-1).to(states.dtype)
     return values
 
 
@@ -987,7 +987,7 @@ def _components(
                 raise ValueError("history comfort requires simulated states")
             times = torch.arange(states.shape[1], device=states.device, dtype=states.dtype)
             values["history_comfort"] = (
-                ego_is_comfortable_torch(states, times * float(config.interval_s))
+                ego_is_comfortable_torch(states, times * float(config.interval_s), "v1")
                 .all(dim=-1)
                 .to(states.dtype)
             )
