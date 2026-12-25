@@ -369,24 +369,29 @@ def _pool_gt_speed(rows: list[dict]) -> dict:
     return out
 
 
-def pool_gt_deviation(items: list[dict], steps_key: str) -> dict:
-    """Pool the mean recorded-path deviation and its unmeasured rate.
+def pool_gt_deviation(items: list[dict]) -> dict:
+    """Pool the mean recorded-path deviation and its unmeasured rate of segment rows or summaries.
 
-    The mean is weighted by measured steps and the rate by steps.
+    The mean is weighted by measured ticks and the rate by observed ticks (``reproducer``): a
+    diverged rollout is observed once more than it has steps, at the pose that ended it.
     """
+    observed = [
+        item["reproducer"]["normal_steps"] + item["reproducer"]["repeat_steps"] for item in items
+    ]
     weighted = [
         (
             float(item["mean_gt_deviation_m"]),
-            float(item[steps_key]) * (1.0 - float(item["gt_deviation_unmeasured_rate"])),
+            count * (1.0 - float(item["gt_deviation_unmeasured_rate"])),
         )
-        for item in items
+        for item, count in zip(items, observed, strict=True)
         if math.isfinite(float(item["mean_gt_deviation_m"]))
     ]
     weighted = [(value, weight) for value, weight in weighted if weight > 0]
     weight = sum(w for _, w in weighted)
-    total = sum(float(item[steps_key]) for item in items)
+    total = sum(observed)
     rate = sum(
-        float(item[steps_key]) * float(item["gt_deviation_unmeasured_rate"]) for item in items
+        count * float(item["gt_deviation_unmeasured_rate"])
+        for item, count in zip(items, observed, strict=True)
     )
     return {
         "mean_gt_deviation_m": sum(v * w for v, w in weighted) / weight if weight else math.inf,
@@ -428,7 +433,7 @@ def summarize(rows: list[dict], digests: list[dict]) -> dict:
         "mean_route_completion": float(np.mean([r["route_completion"] for r in rows]))
         if rows
         else 0.0,
-        **pool_gt_deviation(rows, "n_steps_run"),
+        **pool_gt_deviation(rows),
         "n_segments_diverged": diverged,
         "diverged_segment_rate": diverged / n if n else 0.0,
         "object": object_block,
@@ -489,7 +494,7 @@ def groups_manifest(summaries: list[dict]) -> dict:
         / n
         if n
         else 0.0,
-        **pool_gt_deviation(summaries, "total_steps"),
+        **pool_gt_deviation(summaries),
         "total_curb_hits": sum(s["road_border"]["collision_count"] for s in summaries),
         "total_snaps": sum(s["reproducer"]["snap_count"] for s in summaries),
         "total_red_light_violations": sum(s["red_light_violation"]["count"] for s in summaries),

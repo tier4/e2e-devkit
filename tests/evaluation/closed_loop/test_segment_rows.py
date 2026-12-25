@@ -26,7 +26,9 @@ from e2e_devkit.evaluation.closed_loop.summary import (
     PASS_CHECKS,
     Route,
     closed_loop_rows,
+    groups_manifest,
     passes,
+    summarize,
 )
 from e2e_devkit.sim.batched.executors import PlacedTrackingExecutor
 from e2e_devkit.sim.batched.metrics import (
@@ -253,10 +255,12 @@ def test_the_recorded_acceleration_follows_the_recording_s_frame_interval(
     assert recorded.tolist() == pytest.approx([1.0 / interval_s] * 5)
 
 
-def _segment_row(heading_cos: float = 1.0, max_steps: int = 200) -> tuple[dict, dict]:
+def _segment_row(
+    heading_cos: float = 1.0, max_steps: int = 200, lateral_mps: float = 0.0, **config
+) -> tuple[dict, dict]:
     """Drive the recorded straight route of 40 frames forward at its own speed with plans heading
-    `heading_cos` along x for at most `max_steps` ticks, and return the simulator's results and
-    the segment row.
+    `heading_cos` along x and moving `lateral_mps` to the left for at most `max_steps` ticks, under
+    the simulator settings `config`, and return the simulator's results and the segment row.
     """
     route = sim_route(40, 0)
     frames = sim_frames(route)
@@ -267,7 +271,7 @@ def _segment_row(heading_cos: float = 1.0, max_steps: int = 200) -> tuple[dict, 
     sim = BatchedReplaySimulator(
         sim_episodes(store, route, 40, max_steps),
         PlacedTrackingExecutor(),
-        SimulatorConfig(replan_steps=5),
+        SimulatorConfig(replan_steps=5, **config),
         [
             Clearances(no_borders(), NEAR_MISS_M),
             ServedAgents(),
@@ -278,6 +282,7 @@ def _segment_row(heading_cos: float = 1.0, max_steps: int = 200) -> tuple[dict, 
         rows = torch.nonzero(step.replan).flatten()
         turns = torch.ones(len(rows), dtype=torch.long)
         plans = sim_forward_plans(rows)
+        plans[..., 1] = torch.arange(1, 81) * 0.1 * lateral_mps
         plans[..., 2] = heading_cos
         step = sim.step(plans if len(rows) else None, turns if len(rows) else None)
     results = sim.results()
@@ -313,6 +318,34 @@ def test_the_mean_gt_deviation_skips_the_ticks_without_a_recorded_segment() -> N
     assert int(results["deviation_measured"][0]) == 5
     assert row["mean_gt_deviation_m"] == pytest.approx(0.0, abs=1e-3)
     assert row["gt_deviation_unmeasured_rate"] == pytest.approx(0.5)
+
+
+def test_the_pooled_deviation_counts_the_pose_that_ended_a_diverged_rollout() -> None:
+    """A diverged rollout is measured once more than it has steps, where it ended. Pooled with a
+    rollout that is half unmeasured, the mean and the rate are those over all observed ticks.
+    """
+    runs = [
+        _segment_row(lateral_mps=3.0, diverge_m=1.0, diverge_after=3)[0],
+        _segment_row(heading_cos=-1.0, max_steps=10)[0],
+    ]
+    rows, sidecars = [], []
+    for route, results in zip(("veers", "turns"), runs, strict=True):
+        jobs = [SimpleNamespace(entry=Route(route, "reproducer"))]
+        (row,), (side,) = closed_loop_rows(jobs, results, 0.1)
+        rows.append(row | {"passed": False})
+        sidecars.append(side)
+    assert [row["terminated"] for row in rows] == ["diverged", "max_steps"]
+    total, measured, observed = (
+        sum(results[f"deviation_{key}"].item() for results in runs)
+        for key in ("sum", "measured", "ticks")
+    )
+    assert observed == sum(row["n_steps_run"] for row in rows) + 1
+    summary = summarize(rows, sidecars)
+    for pooled in (summary, groups_manifest([summary])):
+        assert pooled["mean_gt_deviation_m"] == pytest.approx(total / measured, rel=1e-6)
+        assert pooled["gt_deviation_unmeasured_rate"] == pytest.approx(
+            1 - measured / observed, rel=1e-6
+        )
 
 
 @pytest.mark.parametrize("in_lane", [True, False])

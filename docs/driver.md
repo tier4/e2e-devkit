@@ -437,7 +437,8 @@ within 5 m of the path's end, so its completion is just below 1. `progress_m` is
 ego drove, without the jumps of a teleport. `mean_gt_deviation_m` is the mean distance to the
 recorded path over the ticks on which a nearby recorded segment heading the ego's way measured it;
 `gt_deviation_unmeasured_rate` is the share of ticks without one. Past the last recorded frame the
-recording is no longer served, so the deviation there is unmeasured too.
+recording is no longer served, so the deviation there is unmeasured too. A diverged rollout has one
+more such tick than `n_steps_run`, the pose that ended it, in its row and in the pooled values.
 
 The ego box is the Scene's `EgoShape` as `[base_link_to_front, length, width]`. Clearances are signed, negative by the penetration depth on overlap.
 
