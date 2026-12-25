@@ -10,7 +10,7 @@ One implementation of each operation:
   run produced, and a run that died mid-write leaves a truncated file; refusing to render the
   rest of the report because one panel's input is unreadable would hide the fifteen panels
   that are fine.  A caller that needs strict behaviour validates its own inputs.  `read_config`
-  is strict.
+  is strict.  It reads what a person writes: a devkit artifact is read with `json`.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import secrets
+from collections import Counter
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import IO, Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
@@ -243,13 +244,46 @@ def read_mapping(
     return value if isinstance(value, Mapping) else fallback
 
 
+class _ConfigLoader(yaml.SafeLoader):
+    """`yaml.SafeLoader` that refuses a mapping which gives a key twice."""
+
+    def compose_mapping_node(self, anchor: str | None) -> yaml.MappingNode:
+        # Checked as written, before a `<<` merge adds keys that the mapping's own may override.
+        node = super().compose_mapping_node(anchor)
+        seen = set()
+        for key, _ in node.value:
+            if isinstance(key, yaml.ScalarNode):
+                if (key.tag, key.value) in seen:
+                    line = key.start_mark.line + 1
+                    raise DevkitError(f"key {key.value!r} is given twice (line {line})")
+                seen.add((key.tag, key.value))
+        return node
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """The JSON object of `pairs`, refusing a key given twice."""
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        key = Counter(key for key, _ in pairs).most_common(1)[0][0]
+        raise DevkitError(f"key {key!r} is given twice")
+    return value
+
+
 def read_config(path: str | Path) -> dict[str, Any]:
     """The object in the JSON (`.json`) or YAML (anything else) file `path`, read as UTF-8.
 
+    :raises DevkitError: when a mapping in the file gives a key twice.
     :raises ValueError: when the file does not hold an object; read and parse errors propagate.
     """
     text = Path(path).read_text(encoding="utf-8")
-    value = json.loads(text) if Path(path).suffix == ".json" else yaml.safe_load(text)
+    try:
+        value = (
+            json.loads(text, object_pairs_hook=_unique_object)
+            if Path(path).suffix == ".json"
+            else yaml.load(text, Loader=_ConfigLoader)
+        )
+    except DevkitError as error:
+        raise DevkitError(f"{path}: {error}") from error
     if not isinstance(value, dict):
         raise ValueError(f"{path} must hold an object")
     return value

@@ -23,7 +23,7 @@ coercing configuration.
 `write_text_atomic`, `write_npz_atomic` and `write_csv_atomic`: readers see a
 complete replacement file. `atomic_file()` supplies the underlying temporary-file
 context; `published_mode()` respects the process umask. `read_config()` reads a JSON or YAML
-object strictly; `read_mapping()` and
+object strictly, refusing a key given twice; `read_mapping()` and
 `read_csv_rows()` treat unreadable artifacts as absent. `portable_value()` converts
 values tolerantly to JSON data, whereas `json_value()` rejects unsupported values
 and can require finite numbers. `fingerprint()` hashes a stable configuration

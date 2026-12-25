@@ -1,5 +1,6 @@
 """Exchange evaluation cases in memory or through a versioned run.json and T4Scene files."""
 
+import json
 import shutil
 from collections.abc import Iterator, Mapping
 from copy import deepcopy
@@ -24,7 +25,6 @@ from t4scene.protobuf import (
 
 from e2e_devkit.common.artifact_io import (
     json_value,
-    read_config,
     write_bytes_atomic,
     write_json_atomic,
     write_npz_atomic,
@@ -337,7 +337,8 @@ class EvaluationRunReader:
     def __init__(self, path: Path) -> None:
         """Check the recording version and case identities before loading any evidence."""
         self.root = Path(path).parent
-        self.index = read_config(path)
+        index = json.loads(Path(path).read_text(encoding="utf-8"))
+        self.index = require_mapping(index, f"run index {path}")
         if require_int(self.index.get("format_version"), "format_version") != RUN_FORMAT_VERSION:
             raise ValueError("unsupported evaluation run format_version")
         ids = [require_text(row["id"], "case id") for row in self.index["cases"]]
