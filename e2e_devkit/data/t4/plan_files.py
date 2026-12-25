@@ -209,7 +209,8 @@ def row_plans(
     stored Scene's own grid, the time ``SceneSource`` gives that row's window.
     """
     rows = [(str(scene_dir), int(center)) for scene_dir, center in rows]
-    poses = np.asarray(poses)
+    if not torch.is_tensor(poses):  # `batch_plans` converts a tensor, off its device and graph
+        poses = np.asarray(poses)
     if poses.ndim != 3 or poses.shape[0] != len(rows):
         raise ValueError(f"poses must be [{len(rows)}, T, 3|4], got {poses.shape}")
     # One recording at a time: the Source keeps few recordings open.
