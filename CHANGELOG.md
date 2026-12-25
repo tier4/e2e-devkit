@@ -4,6 +4,11 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- `evaluate-scene-open-loop` exits with code 1 when a case failed, as `evaluate` and
+  `evaluate-closed-loop` do, and logs which evaluators lost cases. It used to exit 0 without a
+  message. The report is written as before, and has a new `evaluator_counts`: how many cases each
+  evaluator scored, failed on or had no Scene or plan for. An evaluator that fails on every case is
+  no longer just absent from the report.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a

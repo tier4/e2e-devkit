@@ -143,8 +143,10 @@ def test_cli_dispatches_public_configuration(tmp_path, monkeypatch, action):
     config_path = tmp_path / "config.yaml"
     config_path.write_text(yaml.safe_dump(settings))
     seen = []
-    monkeypatch.setattr(job, "run", lambda config: seen.append((config, "run")) or {})
-    monkeypatch.setattr(job, "merge", lambda config: seen.append((config, "merge")) or {})
+    monkeypatch.setattr(job, "run", lambda config: seen.append((config, "run")) or {"errors": 0})
+    monkeypatch.setattr(
+        job, "merge", lambda config: seen.append((config, "merge")) or {"errors": 0}
+    )
     assert (
         main([str(config_path), "--output-dir", str(tmp_path / "results"), "--action", action]) == 0
     )

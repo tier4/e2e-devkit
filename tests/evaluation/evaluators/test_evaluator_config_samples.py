@@ -212,7 +212,7 @@ def test_the_open_loop_command_accepts_its_example(monkeypatch, tmp_path):
     from e2e_devkit.evaluation.open_loop import job
 
     seen = []
-    monkeypatch.setattr(job, "run", lambda config: seen.append(config) or {})
+    monkeypatch.setattr(job, "run", lambda config: seen.append(config) or {"errors": 0})
     example = str(EXAMPLES / "scene_open_loop.yaml")
     assert main(["evaluate-scene-open-loop", example, "--output-dir", str(tmp_path)]) == 0
     assert seen[0].rank == 0 and seen[0].world_size == 1

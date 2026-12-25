@@ -142,6 +142,9 @@ def summarize(
 ) -> dict[str, Any]:
     """Group the cases; each evaluator owns the numerical reduction of its group.
 
+    ``evaluator_counts`` states, for every configured evaluator, how many of its cases it
+    ``scored``, failed on (``errors``) or got no Scene or valid plan for (``unavailable``).
+
     With ``tag_prefixes`` (a configuration's ``tag_groups``) the report also states
     ``balanced``: per prefix, the class-balanced mean of ``balanced_means``.
     """
@@ -149,12 +152,21 @@ def summarize(
     context_coverage: dict[str, dict[str, Any]] = {}
     empty = dict.fromkeys(("completed", "errors", "passed", "failed", "unjudged"), 0)
     group_counts: defaultdict[str, dict[str, int]] = defaultdict(empty.copy)
+    evaluator_counts = {
+        name: {"scored": 0, "errors": 0, "unavailable": 0} for name in evaluation.evaluators
+    }
     seen = set()
     for result, metadata in records:
         if result.case_id in seen:
             raise ValueError("duplicate case in aggregation")
         seen.add(result.case_id)
         verdict = result.passed
+        evaluated = result.errors.keys().isdisjoint(("source", "runtime.prediction"))
+        for name, counts in evaluator_counts.items():
+            if name in result.evaluators:
+                counts["scored"] += 1
+            elif f"evaluator.{name}" in result.errors:
+                counts["errors" if evaluated else "unavailable"] += 1
         labels = dict.fromkeys(("all", *metadata.get("groups", [])))
         for label in labels:
             totals = group_counts[label]
@@ -181,6 +193,7 @@ def summarize(
         **group_counts.get("all", empty),
         **aggregate_groups(evaluation, groups, tag_prefixes),
         "group_counts": dict(group_counts),
+        "evaluator_counts": evaluator_counts,
     }
     if context_coverage:
         report["proposal_context"] = context_coverage
