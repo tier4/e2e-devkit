@@ -32,7 +32,11 @@ from e2e_devkit.evaluation.base.evaluator import (
     PlannerOutputRequirements,
 )
 from e2e_devkit.evaluation.defaults import DEFAULT_HORIZON_S
-from e2e_devkit.evaluation.evaluators.behavior.metrics import MetricEvaluation, step_seconds
+from e2e_devkit.evaluation.evaluators.behavior.metrics import (
+    MetricEvaluation,
+    span_steps,
+    step_seconds,
+)
 from e2e_devkit.geometry.angles import xy_yaw_to_xy_cos_sin
 from e2e_devkit.geometry.arrays import float64
 from e2e_devkit.geometry.polylines import poses_at_times
@@ -203,13 +207,13 @@ class BehaviorEvaluator(Evaluator):
     def case_steps(self, span_s: float | None, step_ns: int) -> int:
         """The prediction steps of `step_ns` a case is judged on.
 
-        With a span it is the span rounded to whole steps, at least one. Without one it is the
-        configured horizon, which must be a whole number of steps.
+        With a span it is the span rounded to whole steps (`span_steps`), at least one. Without one
+        it is the configured horizon, which must be a whole number of steps.
         """
         if span_s is None:
             horizon = self.parameters.get("horizon_s", DEFAULT_HORIZON_S)
             return grid_steps(s_to_ns(horizon), step_ns, "behavior horizon")
-        return max(1, round(s_to_ns(float(span_s)) / step_ns))
+        return max(1, span_steps(float(span_s), step_ns))
 
     def evaluate(self, inputs: EvaluatorInput) -> EvaluatorResult:
         return self.evaluate_batch([inputs])[0]

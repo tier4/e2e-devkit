@@ -24,6 +24,7 @@ from e2e_devkit.evaluation.evaluators.behavior.metrics import (
     evaluate_arrival,
     evaluate_departure,
     evaluate_object_avoidance,
+    observed_limits,
 )
 from e2e_devkit.evaluation.evaluators.trajectory.prediction_error import PredictionErrorEvaluator
 from e2e_devkit.evaluation.open_loop.results import (
@@ -155,6 +156,23 @@ def prediction_of(seconds, speed=1.0):
     return ego_plan(
         plan_of(np.column_stack((np.arange(1, count + 1) * 0.1 * speed, np.zeros((count, 2)))))
     )
+
+
+@pytest.mark.parametrize("span_s, judged_s", [(0.35, 0.4), (3.15, 3.2), (3.25, 3.2)])
+def test_a_span_half_way_between_steps_is_rounded_one_way(span_s, judged_s):
+    """The steps the prediction must cover are the steps the metric judges: the nearest, half to
+    even, although 3.15 / 0.1 is below 31.5 in floating point.
+    """
+    evaluator = DepartureEvaluator()
+    plan = prediction_of(judged_s)
+    result = evaluator.evaluate(
+        EvaluatorInput(planning_scene=scene(), planner_output=plan, span_s=span_s)
+    )
+    details = result.diagnostics["departure"]["details"]["departure"]
+    assert details["horizon_s"] == pytest.approx(judged_s)
+    assert evaluator.case_steps(span_s, 100_000_000) * 0.1 == pytest.approx(judged_s)
+    (limit,) = observed_limits(torch.tensor([span_s], dtype=torch.float64), None, 1, 0.1)
+    assert limit == pytest.approx(judged_s)
 
 
 def test_a_case_span_cuts_the_recorded_future_as_the_tensor_metric_does():

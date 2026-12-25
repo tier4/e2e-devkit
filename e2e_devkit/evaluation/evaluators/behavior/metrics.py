@@ -9,9 +9,9 @@ metric's own horizon.
 
 Time convention: inside the metrics, horizons and spans are whole prediction steps of the Scene's
 interval, `data["step_s"]` (`step_seconds`, which raises when the evidence states no `step_s`), as
-`resolve_horizon_steps` and `sample_horizon_steps` count them. Seconds appear only where they come
-in (a metric's `horizon_s`, a sample's span) and in the reported details (`span_details`), as steps
-times the step.
+`resolve_horizon_steps` and `sample_horizon_steps` count them (`span_steps` rounds). Seconds appear
+only where they come in (a metric's `horizon_s`, a sample's span) and in the reported details
+(`span_details`), as steps times the step.
 
 The one exception is `object_avoidance` on rows with their own observation clocks
 (`object_times_s`, the Scene path). It keeps the rows observed within the span or horizon, in
@@ -21,11 +21,13 @@ seconds, and reports that time, not a count of rows.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import torch
 
-from e2e_devkit.common.timestamps import GRID_TOLERANCE_S
+from e2e_devkit.common.timestamps import GRID_TOLERANCE_S, NS_PER_S, s_to_ns
 from e2e_devkit.common.validation import require_float
 from e2e_devkit.geometry.angles import cos_sin_to_yaw, wrap_angle
 from e2e_devkit.geometry.boxes import box_clearance, box_corners, ego_box
@@ -59,10 +61,19 @@ def step_seconds(data: dict[str, torch.Tensor]) -> float:
     return float(steps[0])
 
 
+def span_steps(span_s: Any, step_ns: int, rint: Callable[[Any], Any] = round) -> Any:
+    """The steps of `step_ns` in a time span or horizon [s]: the one rounding of both.
+
+    The nearest whole number, half to even, counted in integer nanoseconds: in floating point
+    3.15 / 0.1 is below 31.5. For a float64 tensor of spans, `rint` is `torch.round`; NaN stays NaN.
+    """
+    return rint(rint(span_s * NS_PER_S) / step_ns)
+
+
 def resolve_horizon_steps(horizon_s: float, total_steps: int, *, step_s: float, label: str) -> int:
     """The prediction steps of `horizon_s`, clamped to `total_steps`."""
     require_float(horizon_s, f"{label} horizon_s", minimum=0.0, inclusive=False)
-    steps = min(round(horizon_s / step_s), total_steps)
+    steps = min(span_steps(horizon_s, s_to_ns(step_s)), total_steps)
     if steps < 1:
         raise ValueError(f"{label} horizon selects zero prediction steps")
     return steps
@@ -100,9 +111,8 @@ def sample_horizon_steps(
 ) -> torch.Tensor:
     """The judged steps `(count,)` of each sample on `device`, clamped to `[1, total_steps]`.
 
-    A sample's steps are its span in seconds rounded to the nearest step in float64 (half to even,
-    as `resolve_horizon_steps` rounds a horizon). A NaN span, or no `spans`, gives `default_steps`.
-    A span that is not positive and finite raises.
+    A sample's steps are those of its span in seconds (`span_steps`). A NaN span, or no `spans`,
+    gives `default_steps`. A span that is not positive and finite raises.
     """
     default = torch.full((count,), float(default_steps), dtype=torch.float64, device=device)
     if spans is None:
@@ -111,7 +121,7 @@ def sample_horizon_steps(
     if len(spans) != count:
         raise ValueError(f"got {len(spans)} spans for {count} samples")
     check_spans(spans)
-    given = torch.round(spans / step_s)
+    given = span_steps(spans, s_to_ns(step_s), torch.round)
     return torch.where(torch.isnan(spans), default, given).long().clamp(1, total_steps)
 
 
@@ -378,13 +388,15 @@ def observed_limits(
 ) -> list[float]:
     """Each sample's judged time [s] for rows with their own clocks.
 
-    It is the span rounded to whole steps, else `horizon_s` rounded likewise, else infinity.
+    It is the span rounded to whole steps (`span_steps`), else `horizon_s` rounded likewise, else
+    infinity.
     """
-    default = math.inf if horizon is None else round(horizon / step_s)
+    step_ns = s_to_ns(step_s)
+    default = math.inf if horizon is None else span_steps(horizon, step_ns)
     limits = [default] * count
     if spans is not None:
         values = torch.as_tensor(spans, dtype=torch.float64).reshape(-1).tolist()
-        limits = [default if math.isnan(v) else round(v / step_s) for v in values]
+        limits = [default if math.isnan(v) else span_steps(v, step_ns) for v in values]
     return [v if math.isinf(v) else max(1, v) * step_s for v in limits]
 
 
