@@ -163,7 +163,8 @@ the observation can use it only at its recorded ego pose.
 
 - `input.data_list` is the data list to roll out; `input.center_stride` and `input.max_rows` thin it.
   `input.batch_size` rows are rolled out together (default 32).
-- `driver` is the Driver factory, `{factory: "module:callable", kwargs: {...}}`.
+- `driver` is the Driver factory, `{factory: "module:callable", kwargs: {...}}`. A Driver that implements
+  `BindsMapResources` gets the lookup of the dataset's stored Lanelet2 OSM, by Scene ID.
 - `simulator.perception_mode` is `reproducer` (default) or `replayer`
   ([below](#the-replayer-perception-mode)). A range list may name each span's `perception_mode`
   instead, on every span: each span then runs under its own mode, in batches of one mode, and the

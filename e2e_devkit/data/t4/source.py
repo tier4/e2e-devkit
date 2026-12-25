@@ -37,7 +37,7 @@ from e2e_devkit.data.t4.stored import (
 from e2e_devkit.data.t4.tag_sets import TagIndex, TagSet
 from e2e_devkit.data.window_id import parse_window_id
 from e2e_devkit.maps.native import MAP_CACHE_SIZE
-from e2e_devkit.maps.resources import read_map_resource, read_osm_companion
+from e2e_devkit.maps.resources import read_map_resource
 
 from .constants import ANCHOR_LIST_FORMAT, RANGE_LIST_FORMAT
 from .index import (
@@ -47,6 +47,7 @@ from .index import (
     index_from_spec,
     map_paths,
     osm_companions,
+    read_osm_companion,
     sample_metadata,
     storage_root,
     stored_samples,
