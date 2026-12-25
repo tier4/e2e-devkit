@@ -13,7 +13,7 @@ import torch
 import yaml
 
 from e2e_devkit.common.extras import require_extra
-from e2e_devkit.common.parallel import burst_cpus
+from e2e_devkit.common.parallel import usable_cpus
 from e2e_devkit.common.timestamps import s_to_ns
 from e2e_devkit.common.validation import require_float
 from e2e_devkit.geometry.angles import cos_sin_to_yaw, turn, yaw_to_cos_sin
@@ -455,7 +455,7 @@ class AutowareControlExecutor:
             [str(params / name) for name in controller_files],
             [str(params / name) for name in plant_files],
             len(vehicle),
-            burst_cpus(),
+            usable_cpus(),
         )
         self.rows = _RowState()
 
