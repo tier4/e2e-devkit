@@ -29,7 +29,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from e2e_devkit.common.timestamps import s_to_ns
+from e2e_devkit.common.timestamps import covering_steps, s_to_ns
 
 MIN_INTERVAL_S = 0.3
 CLASS_NAMES = ("none", "left", "right")
@@ -77,7 +77,7 @@ def min_interval_frames(frame_interval_ns: int) -> int:
 
     It rounds up, so 0.3 s at 0.1 s is three frames and at 0.2 s two, and it is at least one.
     """
-    return max(-(-s_to_ns(MIN_INTERVAL_S) // frame_interval_ns), 1)
+    return covering_steps(s_to_ns(MIN_INTERVAL_S), frame_interval_ns)
 
 
 def recorded_intervals(recorded: np.ndarray, min_run: int) -> tuple[list[int], np.ndarray]:

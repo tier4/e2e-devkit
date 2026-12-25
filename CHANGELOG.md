@@ -20,6 +20,9 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- The closed-loop evaluation's event and strong-brake windows are times (0.3 s and 0.5 s) instead of
+  numbers of ticks. Recordings at 10 Hz are judged as before; at other rates the counts of strong
+  brakes, near misses, road-border hits and red-light violations can change.
 
 ## 0.4.0 - 2026-12-23
 

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from t4scene.data.camera import Camera, Cameras
+from t4scene.data.timestamps import scene_interval_ns
 
 from e2e_devkit.cli.options import fail, output_path, parse_named_paths
 from e2e_devkit.common.timestamps import NOMINAL_RATE_HZ, ns_to_s
@@ -50,10 +51,6 @@ def _render_rollouts(
         ticks = min(len(trace.served), len(lead.served))
         if trace.served[:ticks] != lead.served[:ticks]:
             fail(f"--rollout {label} was served other recorded rows than the first rollout")
-    onsets = {
-        label: event_onsets(torch.tensor([trace.collisions]))[0].nonzero()[:, 0].tolist()
-        for label, trace in traces.items()
-    }
     first, last = lead.start_row + min(lead.served), lead.start_row + max(lead.served)
     selected_rows = (
         {(ref.scene_id, ref.start_row, ref.stop) for ref in listing}
@@ -80,6 +77,13 @@ def _render_rollouts(
                     f" {trace.start_row}, frame id {trace.start_frame_id}) is not an episode of"
                     f" {scene_dir} in the data list"
                 )
+        tick_ns: int = scene_interval_ns(stored.times_ns)  # type: ignore[assignment]
+        onsets = {
+            label: event_onsets(torch.tensor([trace.collisions]), ns_to_s(tick_ns))[0]
+            .nonzero()[:, 0]
+            .tolist()
+            for label, trace in traces.items()
+        }
         span = stored.read(first, last + 1, first)
         with VideoWriter(
             args.output, fps=args.fps or float(NOMINAL_RATE_HZ), crf=args.crf

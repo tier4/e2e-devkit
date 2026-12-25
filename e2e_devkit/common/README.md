@@ -6,7 +6,7 @@ Infrastructure only: it knows no Scene, map, plan or vehicle and imports no othe
 
 | Module | Functions |
 | --- | --- |
-| [timestamps.py](timestamps.py) | The time grid: every time is integer nanoseconds. `ns_to_s()`, `s_to_ns()`, `ns_to_us()` and `s_to_ms()` are the only unit conversions. A Scene's own interval and the alignment of observations to its rows are `data.scene_times`; `NOMINAL_INTERVAL_NS` is used only where no Scene exists (a default setting, a requirement computed before the Scene is read). `whole_steps()` / `grid_steps()` are the one grid check, within `GRID_TOLERANCE_NS`; `FRAME_MATCH_TOLERANCE_NS` is the one planning-instant match. |
+| [timestamps.py](timestamps.py) | The time grid: every time is integer nanoseconds. `ns_to_s()`, `s_to_ns()`, `ns_to_us()` and `s_to_ms()` are the only unit conversions. A Scene's own interval and the alignment of observations to its rows are `data.scene_times`; `NOMINAL_INTERVAL_NS` is used only where no Scene exists (a default setting, a requirement computed before the Scene is read). `whole_steps()` / `grid_steps()` are the one grid check, within `GRID_TOLERANCE_NS`; `covering_steps()` rounds a duration up to whole steps; `FRAME_MATCH_TOLERANCE_NS` is the one planning-instant match. |
 
 ## Configuration and files
 

@@ -8,7 +8,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from e2e_devkit.common.timestamps import s_to_ns
+from e2e_devkit.common.timestamps import covering_steps, s_to_ns
 from e2e_devkit.data.standstill import STANDSTILL_MPS
 from e2e_devkit.evaluation.closed_loop.turn_interval import (
     IntervalRow,
@@ -20,20 +20,21 @@ from e2e_devkit.geometry.angles import cos_sin_to_yaw, wrap_angle
 from e2e_devkit.geometry.polylines import arc_at_projection, arc_lengths
 from e2e_devkit.sim.batched.metrics import NEAR_MISS_M
 
-CLEAR_TICKS = 3
+CLEAR_S = 0.3
 STRONG_BRAKE_MPS2 = -2.5
-STRONG_BRAKE_WINDOW_TICKS = 5
-GT_ACCEL_SMOOTH_FRAMES = 5
+STRONG_BRAKE_WINDOW_S = 0.5
+GT_ACCEL_REACH_S = 0.2
 GT_DIFF_BIN = 0.05
 GT_DIFF_CAP = 20.0
 
 
-def event_onsets(flags: torch.Tensor, clear_ticks: int = CLEAR_TICKS) -> torch.Tensor:
-    """The ticks `(B, K)` where an event starts.
+def event_onsets(flags: torch.Tensor, dt: float) -> torch.Tensor:
+    """The ticks `(B, K)`, ``dt`` seconds apart, where an event starts.
 
-    A flagged tick starts an event after at least ``clear_ticks`` unflagged ticks, or after the
-    start, so shorter gaps continue the event.
+    A flagged tick starts an event after unflagged ticks that last at least ``CLEAR_S``, or after
+    the start, so shorter gaps continue the event.
     """
+    clear_ticks = covering_steps(s_to_ns(CLEAR_S), s_to_ns(dt))
     padded = F.pad(flags.float(), (clear_ticks, 0))
     before = F.max_pool1d(padded[:, None, :-1], clear_ticks, stride=1)[:, 0]
     return flags & (before == 0)
@@ -42,11 +43,11 @@ def event_onsets(flags: torch.Tensor, clear_ticks: int = CLEAR_TICKS) -> torch.T
 def clearance_block(
     clearance: torch.Tensor,
     live: torch.Tensor,
+    dt: float,
     miss_m: float = NEAR_MISS_M,
-    clear_ticks: int = CLEAR_TICKS,
     touching: bool = False,
 ) -> dict[str, torch.Tensor]:
-    """Summarize signed clearances `(B, K)` over the ``live`` ticks `(B, K)`.
+    """Summarize signed clearances `(B, K)` over the ``live`` ticks `(B, K)`, ``dt`` seconds apart.
 
     It counts collision steps and events (clearance below zero, or at most zero when ``touching``:
     the ego box meets a border) and near-miss steps and events (at most ``miss_m``). It also gives
@@ -62,9 +63,9 @@ def clearance_block(
     return {
         "miss_thresh_m": torch.full_like(steps, miss_m, dtype=clearance.dtype),
         "collision_steps": collision.sum(1),
-        "collision_count": event_onsets(collision, clear_ticks).sum(1),
+        "collision_count": event_onsets(collision, dt).sum(1),
         "miss_steps": miss.sum(1),
-        "miss_count": event_onsets(miss, clear_ticks).sum(1),
+        "miss_count": event_onsets(miss, dt).sum(1),
         "clearance_min_m": torch.where(has, values.nan_to_num(math.inf).amin(1), math.inf),
         "clearance_mean_m": torch.where(has, values.nanmean(1), math.inf),
         "clearance_p5_m": torch.where(has, values.nanquantile(0.05, dim=1), math.inf),
@@ -75,22 +76,22 @@ def clearance_block(
 def road_border_block(
     border: torch.Tensor,
     live: torch.Tensor,
+    dt: float,
     miss_m: float = NEAR_MISS_M,
-    clear_ticks: int = CLEAR_TICKS,
 ) -> dict[str, torch.Tensor]:
     """Summarize signed ego-to-border distances `(B, K)` like agent clearances.
 
     Touching a border (distance at most zero) is hitting it.
     """
-    return clearance_block(border, live, miss_m, clear_ticks, touching=True)
+    return clearance_block(border, live, dt, miss_m, touching=True)
 
 
 def red_light_block(
-    violation: torch.Tensor, live: torch.Tensor, clear_ticks: int = CLEAR_TICKS
+    violation: torch.Tensor, live: torch.Tensor, dt: float
 ) -> dict[str, torch.Tensor]:
     """Count the live ticks `(B, K)` with a red-light violation and the events they start."""
     flagged = violation & live
-    return {"steps": flagged.sum(1), "count": event_onsets(flagged, clear_ticks).sum(1)}
+    return {"steps": flagged.sum(1), "count": event_onsets(flagged, dt).sum(1)}
 
 
 def executed_acceleration(
@@ -116,15 +117,16 @@ def executed_acceleration(
 def strong_brake_steps(
     acceleration: torch.Tensor,
     live: torch.Tensor,
+    dt: float,
     threshold_mps2: float = STRONG_BRAKE_MPS2,
-    window_ticks: int = STRONG_BRAKE_WINDOW_TICKS,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """The live strong-brake ticks `(B, K)` of executed accelerations `(B, K)`, and their averages.
 
     A tick is strong braking when its acceleration averaged with the following ones over
-    ``window_ticks`` ticks (NaN when one of them is) is at or below ``threshold_mps2``. The second
-    value is those averages.
+    ``STRONG_BRAKE_WINDOW_S``, rounded up to whole ticks of ``dt`` (NaN when one of them is), is at
+    or below ``threshold_mps2``. The second value is those averages.
     """
+    window_ticks = covering_steps(s_to_ns(STRONG_BRAKE_WINDOW_S), s_to_ns(dt))
     padded = F.pad(acceleration[:, None], (0, window_ticks - 1), value=math.nan)
     averaged = F.avg_pool1d(padded, window_ticks, stride=1)[:, 0]
     return live & torch.isfinite(averaged) & (averaged <= threshold_mps2), averaged
@@ -133,20 +135,19 @@ def strong_brake_steps(
 def strong_brake_block(
     acceleration: torch.Tensor,
     live: torch.Tensor,
+    dt: float,
     threshold_mps2: float = STRONG_BRAKE_MPS2,
-    clear_ticks: int = CLEAR_TICKS,
-    window_ticks: int = STRONG_BRAKE_WINDOW_TICKS,
 ) -> dict[str, torch.Tensor]:
     """Summarize executed accelerations `(B, K)` over the live ticks.
 
     It gives strong-brake steps (``strong_brake_steps``), the events they start and the strongest of
     them (infinite without any).
     """
-    braking, acceleration = strong_brake_steps(acceleration, live, threshold_mps2, window_ticks)
+    braking, acceleration = strong_brake_steps(acceleration, live, dt, threshold_mps2)
     return {
         "thresh_mps2": torch.full_like(acceleration[:, 0], threshold_mps2),
         "steps": braking.sum(1),
-        "count": event_onsets(braking, clear_ticks).sum(1),
+        "count": event_onsets(braking, dt).sum(1),
         "strongest_mps2": acceleration.masked_fill(~braking, math.inf).amin(1),
     }
 
@@ -219,16 +220,14 @@ def turn_interval_rows(results: dict[str, torch.Tensor], dt: float) -> list[list
 def recorded_accelerations(speeds: np.ndarray, dt: float) -> np.ndarray:
     """The recorded acceleration `(F,)` of each frame.
 
-    It is the gradient over frames ``dt`` apart of the recorded speeds `(F,)`, averaged over
-    ``GT_ACCEL_SMOOTH_FRAMES`` frames (edges repeated).
+    It is the gradient over frames ``dt`` apart of the recorded speeds `(F,)`, each averaged over
+    the frames within ``GT_ACCEL_REACH_S`` of it (edges repeated).
     """
     if len(speeds) < 2:
         return np.zeros(len(speeds))
-    half = GT_ACCEL_SMOOTH_FRAMES // 2
-    padded = np.pad(speeds.astype(np.float64), (half, half), mode="edge")
-    smooth = np.convolve(
-        padded, np.ones(GT_ACCEL_SMOOTH_FRAMES) / GT_ACCEL_SMOOTH_FRAMES, mode="valid"
-    )
+    reach = s_to_ns(GT_ACCEL_REACH_S) // s_to_ns(dt)
+    padded = np.pad(speeds.astype(np.float64), (reach, reach), mode="edge")
+    smooth = np.convolve(padded, np.ones(2 * reach + 1) / (2 * reach + 1), mode="valid")
     return np.gradient(smooth, np.arange(len(speeds), dtype=np.float64) * dt)
 
 
@@ -363,7 +362,7 @@ def segment_rows(
     blocks = {
         "object": {
             key: value
-            for key, value in clearance_block(clearance, live).items()
+            for key, value in clearance_block(clearance, live, dt).items()
             if not key.startswith("collision")
         },
         "contact": {
@@ -376,8 +375,8 @@ def segment_rows(
             },
             "ttc_violation": results["ttc_violation"].long(),
         },
-        "road_border": road_border_block(results["border_m"], live),
-        "red_light_violation": red_light_block(results["red_light_violation"], live),
+        "road_border": road_border_block(results["border_m"], live, dt),
+        "red_light_violation": red_light_block(results["red_light_violation"], live, dt),
         "strong_brake": strong_brake_block(
             executed_acceleration(
                 results["speed"],
@@ -387,6 +386,7 @@ def segment_rows(
                 dt,
             ),
             live,
+            dt,
         ),
         "turn_indicator": turn_indicator_block(
             results["recorded_turn"],

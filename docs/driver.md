@@ -420,7 +420,7 @@ The Scene rollouts implement the mode with these limits:
   traffic lights frozen; the `reproducer` block counts those ticks as repeated frames.
 - Recorded agents do not react to the ego.
 
-Events start on a flagged tick after at least three clear ticks. An object collision is a negative
+Events start on a flagged tick after clear ticks that last at least 0.3 s. An object collision is a negative
 signed clearance between the ego box and an agent box. A road-border hit is a distance between the
 ego box and a road border or curbstone of the map (`geometry.boxes.box_border_distance`) of zero or
 less, where they touch or cross (negative by how deep the border reaches into the box), whether or
@@ -428,8 +428,8 @@ not the ego is in a lane; the 0.5 m near-miss count is a
 diagnostic. A red-light violation is the ego's front
 passing more than 0.5 m over a stop line at a point within 2 m of the centreline of a route lane that is red in both of its latest two recorded light states, which flags the one tick of the crossing; crossing within 2 m of the ego's previous
 violation again, e.g. rocking over the line, does not count. A
-strong brake is a tick whose executed acceleration, averaged over it and the next four ticks
-(0.5 s), is at or below -2.5 m/s²; its steps count every such tick.
+strong brake is a tick whose executed acceleration, averaged over the 0.5 s that start with it, is at
+or below -2.5 m/s²; its steps count every such tick. Both times are rounded up to whole ticks.
 
 `route_completion` is the furthest arc length along the recorded path that the ego's pose projects
 to, on its nearest recorded segment, over the path's length. A route that reaches its goal ends
