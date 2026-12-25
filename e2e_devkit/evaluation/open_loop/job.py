@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from contextlib import suppress
 from dataclasses import asdict, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -117,10 +118,10 @@ def _evaluation_runner(config: SceneOpenLoopConfig) -> EvaluationRunner:
 
 
 def _refuse_recorded_output(config: SceneOpenLoopConfig, root: Path) -> None:
-    """Refuse an output directory whose recording this run would orphan."""
-    if (config.recording == "none" or (root / "report.json").exists()) and any(
-        root.glob("rank-*/recording")
-    ):
+    """Refuse an output directory whose recording this run would orphan or mix with its own."""
+    # The other ranks of a recorded run write beside this one until their report is merged.
+    replaces_run = config.recording == "none" or (root / "report.json").exists()
+    if any(root.glob(f"rank-{'*' if replaces_run else config.rank}/recording")):
         raise FileExistsError(f"{root} contains a recording. Choose a fresh output directory.")
 
 
@@ -383,6 +384,11 @@ def run(config: SceneOpenLoopConfig) -> dict[str, Any]:
         summary = _rank_summary(config, records, evaluation, expected, inference_identity)
         _write_rank_files(config, destination, summary, source.input)
         return summary
+    except BaseException:
+        if recording is not None:
+            with suppress(OSError):
+                recording.root.rmdir()  # only when empty: a recorded case is never removed
+        raise
     finally:
         if isinstance(driver, Closes):
             driver.close()  # type: ignore[unreachable]

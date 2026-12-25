@@ -60,20 +60,42 @@ def run_cli(path, *arguments):
     assert main(["evaluate-scene-open-loop", str(path), *arguments]) == 0
 
 
-def test_recorded_rank_cannot_be_replaced_by_a_new_report(tmp_path):
-    """A new job cannot leave an earlier run's predictions beside its own report."""
-    from e2e_devkit.evaluation.open_loop import job
+def recorded_job(output, times=(0,), driver="Driver"):
+    """A job that scores and records one generated Scene per time."""
     from e2e_devkit.evaluation.open_loop.config import SceneOpenLoopConfig
 
-    config = SceneOpenLoopConfig(
-        source={"factory": "tests.fixtures.open_loop:Source", "kwargs": {"times": [0]}},
-        driver={"factory": "tests.fixtures.open_loop:Driver"},
+    module = "tests.fixtures.open_loop"
+    return SceneOpenLoopConfig(
+        source={"factory": f"{module}:Source", "kwargs": {"times": list(times)}},
+        driver={"factory": f"{module}:{driver}"},
         evaluators={"error": {"type": "prediction_error", "horizon_s": 4.0}},
         recording="portable",
-        output=str(tmp_path),
+        output=str(output),
         visualize="none",
         device="cpu",
     )
+
+
+def test_a_recording_is_kept_and_an_empty_one_does_not_block_the_next_run(tmp_path):
+    from e2e_devkit.evaluation.open_loop import job
+
+    with pytest.raises(AttributeError, match="Missing"):
+        job.run(recorded_job(tmp_path, driver="Missing"))
+    # The failed run recorded nothing. This one stops at its second case.
+    with pytest.raises(ValueError, match="duplicate case"):
+        job.run(recorded_job(tmp_path, times=(0, 0)))
+    recorded = sorted(tmp_path.glob("rank-0/recording/cases/0/*"))
+    assert recorded
+    with pytest.raises(FileExistsError, match="contains a recording. Choose a fresh"):
+        job.run(recorded_job(tmp_path))
+    assert sorted(tmp_path.glob("rank-0/recording/cases/0/*")) == recorded
+
+
+def test_recorded_rank_cannot_be_replaced_by_a_new_report(tmp_path):
+    """A new job cannot leave an earlier run's predictions beside its own report."""
+    from e2e_devkit.evaluation.open_loop import job
+
+    config = recorded_job(tmp_path)
     job.run(config)
     job.merge(config)
     rank = tmp_path / "rank-0"

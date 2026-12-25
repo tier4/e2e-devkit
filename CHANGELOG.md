@@ -4,6 +4,9 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- A second open-loop run with `recording` into the same output directory is refused with the advice to
+  choose a fresh one, no longer with a bare `File exists`. A run that failed before it recorded a
+  case does not block its directory any more.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a
