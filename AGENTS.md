@@ -140,7 +140,8 @@ attached images. This holds for people and coding agents.
   [`tests/fixtures/scene.py`](tests/fixtures/scene.py). If neither shows the change, add a generated
   scene or a test that does, and say so.
 - **Never post private details**: recordings and their IDs, camera images or maps from private
-  recordings, vehicle names, internal paths, host names, links to internal pages, or personal details.
+  recordings, names of vehicles or internal models, internal paths, host names, links to internal
+  pages, or personal details.
 - Read the diff and the text of a commit, PR or comment for these before you post it. If you are not
   sure that something is public, leave it out and ask.
 

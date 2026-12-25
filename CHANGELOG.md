@@ -8,6 +8,11 @@ What users of the devkit will notice in each release, newest first.
   puts fixed-time signals on the simulation's clock in place of the recorded ones, for the Driver, the
   red-light judge and `visualize --rollout`. The default is `recorded`. Rollout traces are of format 5: they
   name the tick and the traffic lights, and older ones no longer load.
+- With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
+  their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
+  the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a
+  rank also starts with `OMP_NUM_THREADS` set to that share, unless you set it yourself; every OpenMP
+  and BLAS library in it follows it.
 - `evaluate-closed-loop` gives a driver that implements `BindsMapResources` the dataset's stored
   Lanelet2 OSM, as `evaluate-scene-open-loop` already did.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's

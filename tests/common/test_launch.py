@@ -19,6 +19,7 @@ from e2e_devkit.common.launch import (
     shard_bounds,
     write_rank_record,
 )
+from e2e_devkit.common.parallel import RANKS_SHARING_CPUS
 
 
 def test_rank_info_comes_from_the_launcher_environment():
@@ -98,6 +99,43 @@ def test_ranks_get_disjoint_shares_of_the_allowed_cpus(monkeypatch):
     shares = [cpu_share(rank, 3) for rank in range(3)]
     assert shares == [{2, 3, 4}, {5, 6}, {7, 8}]
     assert [cpu_share(rank, 9) for rank in (0, 8)] == [{2}, {3}]  # more ranks than CPUs share
+
+
+def test_ranks_on_one_device_pool_their_cpus(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("os.sched_getaffinity", lambda pid: set(range(8)))
+
+    def cpus(devices):
+        launcher = LocalDistributedLauncher(tmp_path, world_size=4, devices=devices)
+        return [launcher.rank_cpus(rank) for rank in range(4)]
+
+    apart = [{0, 1}, {2, 3}, {4, 5}, {6, 7}]
+    assert cpus(None) == cpus(["0", "1", "2", "3"]) == apart
+    assert cpus(["0", "1", "0", "1"]) == [{0, 1, 4, 5}, {2, 3, 6, 7}] * 2
+    assert cpus(["0"] * 4) == [set(range(8))] * 4
+
+
+@pytest.mark.skipif(len(os.sched_getaffinity(0)) < 4, reason="needs four CPUs to split")
+@pytest.mark.parametrize("devices", [["0", "1"], ["0", "0"], ["0", "0", "1", "1"]])
+def test_a_rank_sizes_its_threads_from_its_own_share(tmp_path: Path, monkeypatch, devices):
+    monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+    monkeypatch.delenv("LOCAL_WORLD_SIZE", raising=False)
+    # As in a launcher that itself runs in a rank that shares its CPUs.
+    monkeypatch.setenv(RANKS_SHARING_CPUS, "3")
+    code = (
+        "import os, pathlib, sys, torch; from e2e_devkit.common.parallel import usable_cpus;"
+        "pathlib.Path(sys.argv[1] + os.environ['RANK']).write_text("
+        "f'{usable_cpus()} {torch.get_num_threads()}')"
+    )
+    result = LocalDistributedLauncher(
+        tmp_path / "run", world_size=len(devices), devices=devices
+    ).run([sys.executable, "-c", code, str(tmp_path / "seen")])
+    assert result.status == "completed"
+    share = len(os.sched_getaffinity(0)) // len(devices)
+    for rank, device in enumerate(devices):
+        usable, threads = map(int, (tmp_path / f"seen{rank}").read_text().split())
+        assert usable in (share, share + 1) and threads <= usable
+        if devices.count(device) > 1:
+            assert threads == usable
 
 
 @pytest.mark.skipif(len(os.sched_getaffinity(0)) < 2, reason="needs two CPUs to split")

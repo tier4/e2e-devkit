@@ -44,7 +44,7 @@ Two thresholds are named once, in `segments.py`: `MIN_SEGMENT_M` (a segment this
 direction; two points this close are one) and `PADDING_NORM` (a coordinate row this small is
 padding).
 
-The package imports only `torch`, `math` and (`arrays.py` only) `numpy`, never
+The package imports only `torch`, `math` and, in `arrays.py` and `transforms.py`, `numpy`, never
 another devkit package, so every layer can depend on it without import cycles.
 
 ## Modules

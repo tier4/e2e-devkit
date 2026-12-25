@@ -8,15 +8,20 @@ from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from typing import Any
 
+RANKS_SHARING_CPUS = "E2E_DEVKIT_RANKS_SHARING_CPUS"
+"""The environment variable in which `LocalDistributedLauncher` tells a rank how many ranks run on its CPUs."""
+
 
 def usable_cpus() -> int:
-    """The number of CPUs this process may run on, at least 1.
+    """The number of CPUs this process may keep busy, at least 1.
 
     This is its affinity (which Slurm, cgroups and `LocalDistributedLauncher` set), not the
-    machine's. Under an external launcher that does not pin (torchrun sets `LOCAL_WORLD_SIZE`),
-    it is the process's equal share of them.
+    machine's. It is the process's equal share of them when other ranks run on the same CPUs:
+    those of a `LocalDistributedLauncher` on one GPU, or of an external launcher that does not pin
+    (torchrun sets `LOCAL_WORLD_SIZE`).
     """
-    return max(1, len(os.sched_getaffinity(0)) // int(os.environ.get("LOCAL_WORLD_SIZE", 1)))
+    sharing = int(os.environ.get(RANKS_SHARING_CPUS, os.environ.get("LOCAL_WORLD_SIZE", "1")))
+    return max(1, len(os.sched_getaffinity(0)) // sharing)
 
 
 def worker_init() -> None:
