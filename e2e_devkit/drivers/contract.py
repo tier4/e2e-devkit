@@ -26,6 +26,7 @@ from t4scene.data.model_data import ModelData
 from t4scene.protobuf import t4_scene_pb2 as pb
 from t4scene.requirements import SceneRequirements
 
+from e2e_devkit.common.devices import resolve_device
 from e2e_devkit.data.t4.stored import NO_SENSORS, SensorRequest
 from e2e_devkit.data.window_id import plan_key
 
@@ -244,8 +245,8 @@ class TorchPlanner(Planner):
     paying for a checkpoint, and a batch that fails to build never loads one.
     """
 
-    def __init__(self, device: Union[str, torch.device] = "cpu") -> None:
-        self.device = torch.device(device)
+    def __init__(self, device: Union[str, torch.device] = "auto") -> None:
+        self.device = resolve_device(device)
         self._model: Any = None
 
     @abstractmethod
