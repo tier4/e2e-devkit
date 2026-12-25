@@ -53,6 +53,22 @@ def test_nearest_segment_offsets_measure_a_micrometre_segment_by_its_length():
     )
 
 
+def test_nearest_segment_offsets_take_each_row_s_own_valid_segments():
+    """Rows of points `(B, P, 2)` against rows of segments `(B, S, 2)`: the second row's masked segment is nearer and not used; chunking does not matter; a row without a segment raises."""
+    starts = torch.tensor([[[0.0, 0.0], [10.0, 0.0]], [[0.0, 5.0], [0.0, 0.0]]])
+    ends = torch.tensor([[[10.0, 0.0], [10.0, 10.0]], [[10.0, 5.0], [10.0, 0.0]]])
+    points = torch.tensor([[[5.0, 2.0], [12.0, 5.0]], [[5.0, 2.0], [15.0, 5.5]]])
+    valid = torch.tensor([[True, True], [True, False]])
+    for max_pairs in (1, 100):
+        lateral, longitudinal = nearest_segment_offsets(
+            points, starts, ends, max_pairs, valid=valid
+        )
+        assert lateral.tolist() == [[2.0, -2.0], [-3.0, 0.5]]
+        assert longitudinal.tolist() == [[0.0, 0.0], [0.0, 5.0]]
+    with pytest.raises(ValueError, match="at least one segment"):
+        nearest_segment_offsets(points, starts, ends, valid=torch.tensor([[True], [False]]) & valid)
+
+
 def test_crossings_and_strict_intersections():
     a0, a1 = torch.tensor([[0.0, 0.0]]), torch.tensor([[4.0, 0.0]])
     b0 = torch.tensor([[1.0, -1.0], [0.0, 1.0], [4.0, -1.0]])

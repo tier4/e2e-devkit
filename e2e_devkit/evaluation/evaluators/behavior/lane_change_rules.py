@@ -13,6 +13,7 @@ from e2e_devkit.common.validation import require_float
 from e2e_devkit.evaluation.defaults import DEFAULT_HORIZON_S
 from e2e_devkit.evaluation.evaluators.behavior.metrics import (
     MetricEvaluation,
+    masked_max,
     recorded_steps,
     resolve_horizon_steps,
     resolve_lane_tensor,
@@ -29,15 +30,6 @@ from e2e_devkit.geometry.segments import nearest_segment, nearest_segment_offset
 
 DEFAULT_MINIMUM_LATERAL_SHIFT_M = 1.0
 DEFAULT_CHAIN_TOLERANCE_M = 1.0
-COMPONENT_KEYS = (
-    "predicted_lateral_offset_m",
-    "gt_lateral_offset_m",
-    "lane_half_width_left_m",
-    "lane_half_width_right_m",
-    "source_lane_index",
-    "source_lane_heading_aligned",
-    "recorded_steps",
-)
 
 
 def resolve_gt_future(ego_trajs: torch.Tensor, data: dict[str, torch.Tensor]) -> torch.Tensor:
@@ -69,51 +61,39 @@ def lane_change_components(
     available_steps = min(ego_trajs.shape[1], gt_future.shape[1])
     if not 1 <= horizon_steps <= available_steps:
         raise ValueError(f"horizon_steps must be in [1, {available_steps}]")
-    lanes = resolve_lane_tensor(data["lanes"], ego_trajs.shape[0])
+    count = len(ego_trajs)
+    lanes = resolve_lane_tensor(data["lanes"], count)
     if lanes.shape[-1] < 8:
         raise ValueError(f"lane_change needs the lane boundary-offset columns, got {lanes.shape}")
-    offsets: dict[str, list] = {key: [] for key in COMPONENT_KEYS}
-    if sample_steps is None:
-        sample_steps = torch.full((ego_trajs.shape[0],), horizon_steps, dtype=torch.long)
-    judged = sample_steps.tolist()
-    count = ego_trajs.shape[0]
+    lanes = lanes.to(ego_trajs).expand(count, -1, -1, -1)
+    steps = recorded_steps(gt_future).clamp(max=horizon_steps)
+    if sample_steps is not None:
+        steps = torch.minimum(steps, sample_steps.to(steps))
     predicted_xy, gt_xy = ego_trajs[:, :horizon_steps, :2], gt_future[:, :horizon_steps, :2]
-    steps = [min(recorded_steps(gt_future[index]), judged[index]) for index in range(count)]
     # Only the judged poses set how far the lane is rebuilt: an unjudged tail (the batch's
     # longest span) could chain a successor that returns alongside the judged ones.
-    required = [
-        float(torch.cat([predicted_xy[index, :last], gt_xy[index, :last]]).norm(dim=-1).max())
-        + SOURCE_PATH_MARGIN_M
-        for index, last in enumerate(steps)
-    ]
-    # The lanes are rebuilt on the CPU, every sample's in one call.
-    lanes = lanes.to("cpu", ego_trajs.dtype)
-    lanes = lanes.expand(count, -1, -1, -1) if lanes.shape[0] == 1 else lanes
-    paths = source_lane_paths(
-        lanes, torch.tensor(required, dtype=ego_trajs.dtype), chain_tolerance_m
+    farthest = torch.maximum(
+        masked_max(predicted_xy.norm(dim=-1), steps), masked_max(gt_xy.norm(dim=-1), steps)
     )
-    for index, last in enumerate(steps):
-        seg_p1, seg_p2, owners = paths.segments(index)
-        on_device = seg_p1.to(ego_trajs.device), seg_p2.to(ego_trajs.device)
-        offsets["predicted_lateral_offset_m"].append(
-            nearest_segment_offsets(predicted_xy[index], *on_device)[0]
-        )
-        offsets["gt_lateral_offset_m"].append(nearest_segment_offsets(gt_xy[index], *on_device)[0])
-        # The half widths of the lanelet that owns the end of the path segment nearest to
-        # the last recorded position.
-        point = gt_xy[index, last - 1].to(seg_p1).reshape(1, 2)
-        segment = int(nearest_segment(point, seg_p1, seg_p2)[0][0])
-        left, right = lane_half_widths(lanes[index][int(owners[segment])])
-        offsets["lane_half_width_left_m"].append(left)
-        offsets["lane_half_width_right_m"].append(right)
-        offsets["source_lane_index"].append(float(paths.lanelets[index, 0]))
-        offsets["source_lane_heading_aligned"].append(float(paths.heading_aligned[index]))
-        offsets["recorded_steps"].append(float(last))
+    paths = source_lane_paths(lanes, farthest + SOURCE_PATH_MARGIN_M, chain_tolerance_m)
+    starts, ends, kept = paths.segments()
+    offsets, _ = nearest_segment_offsets(
+        torch.cat((predicted_xy, gt_xy), dim=1), starts, ends, valid=kept
+    )
+    # The half widths of the lanelet that owns the end of the path segment nearest to the last
+    # recorded position.
+    rows = torch.arange(count, device=ego_trajs.device)
+    segment, _, _ = nearest_segment(gt_xy[rows, steps - 1][:, None], starts, ends, valid=kept)
+    owner = paths.lanelets.gather(1, torch.searchsorted(paths.boundary, segment + 1))[:, 0]
+    left, right = lane_half_widths(lanes[rows, owner])
     return {
-        key: torch.stack(values, dim=0)
-        if torch.is_tensor(values[0])
-        else torch.tensor(values, device=ego_trajs.device, dtype=ego_trajs.dtype)
-        for key, values in offsets.items()
+        "predicted_lateral_offset_m": offsets[:, :horizon_steps],
+        "gt_lateral_offset_m": offsets[:, horizon_steps:],
+        "lane_half_width_left_m": left,
+        "lane_half_width_right_m": right,
+        "source_lane_index": paths.lanelets[:, 0].to(ego_trajs.dtype),
+        "source_lane_heading_aligned": paths.heading_aligned.to(ego_trajs.dtype),
+        "recorded_steps": steps.to(ego_trajs.dtype),
     }
 
 

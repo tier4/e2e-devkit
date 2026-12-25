@@ -22,3 +22,5 @@ class LaneChangeEvaluator(BehaviorEvaluator):
     geometry = True
     geometry_keys = ("lanes",)
     zero_rows_absent = True
+    torch_kernel = True
+    scenes_batch = True

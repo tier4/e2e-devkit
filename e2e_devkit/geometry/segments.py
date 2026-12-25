@@ -89,24 +89,32 @@ def nearest_segment_offsets(
     starts: torch.Tensor,
     ends: torch.Tensor,
     max_pairs: int = MAX_POINT_SEGMENT_PAIRS,
+    *,
+    valid: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return the lateral and longitudinal offsets `(P,)` of each point `(P, 2)` from its nearest segment of `(S, 2)`.
+    """Return the lateral and longitudinal offsets `(..., P)` of each point `(..., P, 2)` from its nearest segment of `(..., S, 2)`.
 
     The lateral offset is signed, positive to the left of the segment's supporting line. The
-    longitudinal one is the distance beyond the segment's ends, 0 beside it. Points are taken in
-    chunks of at most `max_pairs` point-segment pairs. Raises `ValueError` without segments.
+    longitudinal one is the distance beyond the segment's ends, 0 beside it. The points and the
+    segments have the same leading dims. Points are taken in chunks of at most `max_pairs`
+    point-segment pairs. Segments where the validity mask `(..., S)` is false are ignored. Raises
+    `ValueError` when a row has no segment.
     """
-    if starts.shape[0] == 0:
+    if valid is None:
+        valid = torch.ones(starts.shape[:-1], dtype=torch.bool, device=starts.device)
+    if not bool(valid.any(-1).all()):
         raise ValueError("at least one segment is required")
     length_sq = (ends - starts).square().sum(-1)
     length = torch.where(length_sq > 0, length_sq, 1.0).sqrt()
-    chunk = max(1, max_pairs // starts.shape[0])
+    chunk = max(1, max_pairs // length.numel())
     lateral, longitudinal = [], []
-    for part in points.split(chunk):
-        nearest, t, _ = nearest_segment(part, starts, ends)
-        lateral.append(orientation(starts[nearest], ends[nearest], part) / length[nearest])
-        longitudinal.append((t - t.clamp(0.0, 1.0)).abs() * length[nearest])
-    return torch.cat(lateral), torch.cat(longitudinal)
+    for part in points.split(chunk, dim=-2):
+        nearest, t, _ = nearest_segment(part, starts, ends, valid=valid)
+        start, end = (value.take_along_dim(nearest[..., None], -2) for value in (starts, ends))
+        nearest_length = length.gather(-1, nearest)
+        lateral.append(orientation(start, end, part) / nearest_length)
+        longitudinal.append((t - t.clamp(0.0, 1.0)).abs() * nearest_length)
+    return torch.cat(lateral, -1), torch.cat(longitudinal, -1)
 
 
 def orientation(starts: torch.Tensor, ends: torch.Tensor, points: torch.Tensor) -> torch.Tensor:

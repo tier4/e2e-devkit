@@ -35,10 +35,11 @@ DEFAULT_POSITION_TOLERANCE_M = 2.0
 DEFAULT_HEADING_TOLERANCE_DEG = 10.0
 
 
-def recorded_steps(future: torch.Tensor) -> int:
-    """The number of leading recorded poses `[x, y, cos, sin, ...]` of a future `(T, D)` before its zero padding, at least one; a recorded pose has a unit heading pair."""
-    real = torch.hypot(future[:, 2], future[:, 3]) > 0.5
-    return max(1, len(real) if bool(real.all()) else int(torch.argmin(real.to(torch.int8))))
+def recorded_steps(future: torch.Tensor) -> torch.Tensor:
+    """The number `(B,)` of leading recorded poses `[x, y, cos, sin, ...]` of futures `(B, T, D)` before their zero padding, at least one; a recorded pose has a unit heading pair."""
+    real = torch.hypot(future[..., 2], future[..., 3]) > 0.5
+    gap = torch.where(real.all(dim=-1), real.shape[-1], (~real).to(torch.int8).argmax(dim=-1))
+    return gap.clamp(min=1)
 
 
 @dataclass(frozen=True)
