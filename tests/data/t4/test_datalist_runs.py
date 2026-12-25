@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 from e2e_devkit.data.t4.constants import ANCHOR_LIST_FORMAT
-from e2e_devkit.data.t4.datalists import load_data_list
+from e2e_devkit.data.t4.datalists import list_snapshot, load_data_list
 from e2e_devkit.data.t4.runs import RowView, encode_runs, expand_runs
 from tests.fixtures.datalist import identified
 from tests.fixtures.scene import window_manifest
@@ -355,6 +355,18 @@ class TestCenterStrideIsATrainingSideChoice:
         assert list(load_data_list(out).rows) == list(thinned.rows)
         (reloaded,) = load_data_list(out).manifest["runtime_filter"]["center_stride"]["passes"]
         assert reloaded["center_stride"] == 5
+
+    @pytest.mark.parametrize("max_rows", [None, 1])
+    def test_the_identity_is_that_of_the_saved_list(self, tmp_path, max_rows):
+        # Thinning and truncating leave runs that `write` would join or shorten.
+        rows = [(SCENE_A, c) for c in range(30, 60) if c != 38]
+        manifest = window_manifest(31, 80, center_stride=1)
+        narrowed = identified(root=tmp_path, rows=rows, manifest=manifest).with_center_stride(8)
+        narrowed = narrowed.filtered(max_rows=max_rows)
+        saved = load_data_list(narrowed.write(tmp_path / "saved.json"))
+
+        assert list(saved) == list(narrowed)
+        assert list_snapshot(saved) == list_snapshot(narrowed)
 
     def test_a_single_centre_scene_is_not_dropped(self, tmp_path):
         # Its run carries step 1 by convention and must not veto every stride,
