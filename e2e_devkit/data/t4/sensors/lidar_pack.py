@@ -70,7 +70,13 @@ class T4LidarPackReader:
         if os.pread(self._fd, len(PACK_MAGIC), 0) != PACK_MAGIC:
             self.close()
             raise ValueError(f"{self.path}: invalid T4 LiDAR pack magic")
-        index = json.loads(self._dctx.decompress(os.pread(self._fd, index_size, index_offset)))
+        import zstandard as zstd
+
+        try:
+            index = json.loads(self._dctx.decompress(os.pread(self._fd, index_size, index_offset)))
+        except (ValueError, zstd.ZstdError) as error:
+            self.close()
+            raise ValueError(f"{self.path}: unreadable LiDAR pack index: {error}") from error
         try:
             check_stamp(index, PACK_FORMAT, PACK_VERSION, what=f"{self.path}: LiDAR pack")
         except ValueError:
@@ -226,9 +232,14 @@ class T4LidarPackReader:
         return array
 
     def _read_frame_direct(self, index: int) -> np.ndarray:
+        import zstandard as zstd
+
         frame = self.frames[index]
         compressed = os.pread(self._fd, int(frame["size"]), int(frame["offset"]))
-        return self.decode_frame(compressed, frame["dtypes"], int(frame["n_points"]))
+        try:
+            return self.decode_frame(compressed, frame["dtypes"], int(frame["n_points"]))
+        except (ValueError, zstd.ZstdError) as error:
+            raise ValueError(f"{self.path}: LiDAR frame {index}: {error}") from error
 
     # The reader owns a file descriptor: `with` guarantees it is released.
     def __enter__(self) -> "T4LidarPackReader":

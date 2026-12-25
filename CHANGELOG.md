@@ -20,6 +20,9 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- New LiDAR packs carry a checksum per frame, so reading a damaged one raises an error that names
+  the file and frame instead of returning wrong points. Packs written before are read as before,
+  without that check.
 
 ## 0.4.0 - 2026-12-23
 

@@ -23,7 +23,11 @@ PAST_FRAMES = DEFAULT_TEMPORAL_SPEC.past_frames
 FUTURE_FRAMES = DEFAULT_TEMPORAL_SPEC.future_frames
 MIN_T4_FRAMES = PAST_FRAMES + FUTURE_FRAMES
 from e2e_devkit.data.t4.sensors.lidar_pack import T4LidarPackReader  # noqa: E402
-from e2e_devkit.data.t4.sensors.pack_writers import write_lidar_pack  # noqa: E402
+from e2e_devkit.data.t4.sensors.pack_writers import (  # noqa: E402
+    encode_frame,
+    write_lidar_pack,
+    write_pack,
+)
 from e2e_devkit.data.t4.temporal import valid_window_centers  # noqa: E402
 
 N_FRAMES = MIN_T4_FRAMES + 8
@@ -65,6 +69,35 @@ def test_a_pack_frame_whose_bytes_do_not_fit_its_columns_is_refused(tmp_path):
         with pytest.raises(ValueError, match="not the"):
             reader.read_frame(0)
     reader.close()
+
+
+def test_a_damaged_pack_is_refused_and_the_error_names_it(tmp_path):
+    path = tmp_path / "LIDAR_CONCAT.pack"
+    frame = np.random.default_rng(0).uniform(-50, 50, (64, 5)).astype(np.float32)
+    write_lidar_pack(path, [frame])
+    good = path.read_bytes()
+    with T4LidarPackReader(path) as reader:
+        offset, size = reader.frames[0]["offset"], reader.frames[0]["size"]
+    # One bit flipped inside the points, then one inside the index (the trailer is 24 bytes).
+    for position, message in (
+        (offset + size // 2, "LIDAR_CONCAT.pack: LiDAR frame 0: "),
+        (len(good) - 25, "LIDAR_CONCAT.pack: unreadable LiDAR pack index: "),
+    ):
+        bad = bytearray(good)
+        bad[position] ^= 1
+        path.write_bytes(bad)
+        with pytest.raises(ValueError, match=message), T4LidarPackReader(path) as reader:
+            reader.read_frame(0)
+
+
+def test_a_pack_written_without_checksums_still_reads(tmp_path):
+    frame = np.arange(20, dtype=np.float32).reshape(4, 5)
+    blob, dtypes, n = encode_frame(frame)
+    old = zstd.ZstdCompressor(level=1).compress(zstd.ZstdDecompressor().decompress(blob))
+    assert not zstd.get_frame_parameters(old).has_checksum
+    write_pack(tmp_path / "old.pack", [("00000.pcd.bin", old, dtypes, n, {})])
+    with T4LidarPackReader(tmp_path / "old.pack") as reader:
+        assert reader.read_frame(0).tobytes() == frame.tobytes()
 
 
 def test_a_bad_frame_stops_the_pack_before_anything_is_written(tmp_path):
@@ -287,7 +320,6 @@ def test_cached_frames_are_read_only(tmp_path):
 
 def test_a_pack_round_trips_byte_for_byte_even_when_ring_and_intensity_do_not_fit(tmp_path):
     from e2e_devkit.data.t4.sensors.lidar_pack import T4LidarPackReader
-    from e2e_devkit.data.t4.sensors.pack_writers import encode_frame, write_pack
 
     odd = np.array([[1, 2, 3, 300.5, -200], [4, 5, 6, 7, 8]], np.float32)
     fits = np.array([[1, 2, 3, 255, -128]], np.float32)
