@@ -8,8 +8,8 @@ served agents and its road-border distance). It differs from the evaluation's ve
 
 - A collision is any overlap while the ego moves faster than `MiningRules.moving_mps`, whoever's
   fault. The evaluation counts the at-fault first contacts.
-- A road-border offence starts `MiningRules.border_margin_m` before contact, so a credited frame is
-  served before the offence it is credited with.
+- A road-border offence starts when the distance is at most `MiningRules.border_margin_m`: when the
+  ego touches the border by default, as in the evaluation, or that far before it.
 
 A collision's contact kind and fault are the evaluation's verdict on the first contact of the track
 the ego overlaps on the offence tick (`judge_rollout`'s `overlap_kind` and `overlap_at_fault`). That
@@ -71,7 +71,7 @@ class MiningRules:
     """Mining's offence and credit rules.
 
     A collision is an overlap while moving faster than ``moving_mps``; a road-border offence is a
-    road-border distance under ``border_margin_m``. The credited frames are those served from
+    road-border distance of at most ``border_margin_m``. The credited frames are those served from
     ``credit_gap_ticks + credit_width_ticks`` ticks before the offence to ``credit_gap_ticks`` ticks
     before it, both included (``credit_width_ticks + 1`` ticks). ``border_margin_m`` is at most
     ``NEAR_MISS_M``, the margin within which the rollout measures the road-border distance.
@@ -81,7 +81,7 @@ class MiningRules:
     only.
     """
 
-    border_margin_m: float = 0.1
+    border_margin_m: float = 0.0
     moving_mps: float = 1.0
     credit_gap_ticks: int = 15
     credit_width_ticks: int = 15
@@ -127,7 +127,7 @@ def first_offences(
     flags = torch.stack(
         [
             active & (results["clearance_m"] < 0) & (results["speed"] > rules.moving_mps),
-            active & (results["border_m"] < rules.border_margin_m),
+            active & (results["border_m"] <= rules.border_margin_m),
         ]
     )
     ticks = torch.arange(active.shape[1], device=active.device)

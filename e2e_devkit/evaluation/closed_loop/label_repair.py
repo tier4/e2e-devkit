@@ -469,7 +469,7 @@ def _judged_chunk(
         border = torch.minimum(border, distance.amin(1))
     decision = torch.zeros(len(label), dtype=torch.long, device=label.device)
     for name, failed in (
-        ("label_near_border", border < rules.border_margin_m),
+        ("label_near_border", border <= rules.border_margin_m),
         ("label_near_agent", clearance < label_rules.agent_clearance_m),
         ("no_feasible_join", ~feasible),
         ("unobserved_agents", ~recorded["observed"].all(1)),

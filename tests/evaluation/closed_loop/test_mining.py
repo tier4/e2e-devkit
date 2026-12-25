@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import torch
 
-from e2e_devkit.evaluation.closed_loop.mining import MiningRules, mined_records, mpd
+from e2e_devkit.evaluation.closed_loop.mining import LabelRules, MiningRules, mined_records, mpd
 from e2e_devkit.evaluation.contacts.collisions import ContactKind
 
 RULES = MiningRules(border_margin_m=0.1, moving_mps=1.0, credit_gap_ticks=2, credit_width_ticks=3)
@@ -121,6 +122,16 @@ def test_a_collision_that_began_slowly_takes_the_verdict_of_its_first_contact() 
     first, second = mined_records(_extras(2), results, 1, RULES)
     assert (first["offence_tick"], first["contact_kind"], first["at_fault"]) == (9, "FRONT", True)
     assert (second["contact_kind"], second["at_fault"]) == ("NONE", False)
+
+
+def test_by_default_touching_or_crossing_a_border_is_an_offence() -> None:
+    results = _results(3)
+    results["border_m"][0, 9:] = 0.01
+    results["border_m"][1, 9:] = 0.0
+    results["border_m"][2, 9:] = -0.01
+    near, *hits = mined_records(_extras(3), results, 1, MiningRules())
+    assert near["outcome"] == "clean"
+    assert [(hit["offence"], hit["offence_tick"]) for hit in hits] == [("road_border", 9)] * 2
 
 
 def test_a_frame_served_on_several_credited_ticks_is_credited_once() -> None:
@@ -366,6 +377,51 @@ def test_a_frame_served_before_the_driver_knew_its_whole_history_is_no_recorded_
     for entry in credited:
         masked = 8 + 1 + entry["tick"] < 31
         assert (entry["label"] == "no_recorded_history") == masked
+
+
+@pytest.mark.parametrize(
+    ("gap_m", "decision"),
+    [(0.01, "kept"), (0.0, "label_near_border"), (-0.01, "label_near_border")],
+)
+def test_by_default_a_label_touching_or_crossing_a_border_is_near_it(gap_m, decision) -> None:
+    """The simulated ego drives on its recording, straight along x, so its label does too; a road
+    border runs along the left side of its 2 m wide box, `gap_m` away.
+    """
+    from e2e_devkit.evaluation.closed_loop.label_repair import LABEL_DECISIONS, _judged
+
+    steps, dt, speed = 40, 0.1, 10.0
+    pose = torch.zeros(1, 1 + steps, 4, dtype=torch.float64)
+    pose[0, :, 0], pose[0, :, 2] = speed * dt * torch.arange(1 + steps), 1.0
+    recorded = {
+        "pose": pose,
+        "speed": torch.full((1, 1 + steps), speed, dtype=torch.float64),
+        "yaw_rate": torch.zeros(1, 1 + steps, dtype=torch.float64),
+        "agents": torch.zeros(1, steps, 1, 4, dtype=torch.float64),
+        "agent_shape": torch.zeros(1, steps, 1, 2, dtype=torch.float64),
+        "absent": torch.ones(1, steps, 1, dtype=torch.bool),
+        "observed": torch.ones(1, steps, dtype=torch.bool),
+        "ego_shape": torch.tensor([[4.0, 5.0, 2.0, 3.0, 1.0]], dtype=torch.float64),
+    }
+    side = 1.0 + gap_m
+    source = SimpleNamespace(
+        borders=torch.tensor([[[-20.0, side], [80.0, side]]], dtype=torch.float64),
+        border_heights=torch.zeros(1, dtype=torch.float64),
+        poses=pose[0],
+        ground=np.zeros((1 + steps, 4)),
+    )
+
+    _, decided = _judged(
+        recorded,
+        pose[:, 0],
+        recorded["speed"][:, 0],
+        MiningRules(),
+        LabelRules(),
+        dt,
+        [source],
+        torch.zeros(1, dtype=torch.long),
+    )
+
+    assert LABEL_DECISIONS[int(decided[0])] == decision
 
 
 def test_a_label_behind_its_recording_on_a_slope_stands_on_the_ground_under_it() -> None:

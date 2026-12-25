@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import torch
 
 from e2e_devkit.geometry.angles import xy_yaw_to_xy_cos_sin
@@ -92,7 +93,8 @@ def columns_to_local(
     pairs = sorted([(col, True) for col in points] + [(col, False) for col in vectors])
     # frames may hold more leading dimensions than the rows (one row set seen from several frames):
     # the untouched spans and the turned vectors broadcast to them as the moved points do
-    lead = torch.broadcast_shapes(values.shape[:-1], positions.shape[:-1], headings.shape[:-1])
+    # (torch.broadcast_shapes imports sympy on its first call, which takes most of a second)
+    lead = np.broadcast_shapes(values.shape[:-1], positions.shape[:-1], headings.shape[:-1])
     parts = []
     end = 0
     for col, is_point in pairs:
