@@ -34,7 +34,13 @@ from e2e_devkit.common.launch import (
     write_rank_record,
 )
 from e2e_devkit.common.timing import NO_TIMING, StageTimer
-from e2e_devkit.common.validation import require_int, require_mapping, require_rank
+from e2e_devkit.common.validation import (
+    require_bool,
+    require_float,
+    require_int,
+    require_mapping,
+    require_rank,
+)
 from e2e_devkit.data.t4.datalists import (
     AnchorDataList,
     RangeDataList,
@@ -123,11 +129,19 @@ class PassRules:
         for values in (default, *groups.values()):
             if set(values) - set(PASS_CHECKS):
                 raise ValueError(f"unknown pass checks {sorted(set(values) - set(PASS_CHECKS))}")
-        base = {check: bool(default.get(check, True)) for check in PASS_CHECKS}
+        base = {
+            check: require_bool(default.get(check, True), f"pass_conditions default.{check}")
+            for check in PASS_CHECKS
+        }
         return cls(
             base,
             {
-                name: {check: bool(values.get(check, base[check])) for check in PASS_CHECKS}
+                name: {
+                    check: require_bool(
+                        values.get(check, base[check]), f"pass_conditions groups.{name}.{check}"
+                    )
+                    for check in PASS_CHECKS
+                }
                 for name, values in groups.items()
             },
         )
@@ -491,7 +505,11 @@ def _simulator_configs(simulator: Mapping[str, Any], modes: set[str]) -> dict[st
                 "replan_steps",
                 minimum=1,
             ),
-            goal_reach_m=float(simulator.get("goal_reach_m", PERCEPTION[name].goal_reach_m)),
+            goal_reach_m=require_float(
+                simulator.get("goal_reach_m", PERCEPTION[name].goal_reach_m),
+                "goal_reach_m",
+                minimum=0.0,
+            ),
             max_steps_per_frame=require_int(
                 simulator.get("max_steps_per_frame", PERCEPTION[name].max_steps_per_frame),
                 "max_steps_per_frame",
@@ -522,6 +540,12 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
     target = resolve_device(device)
     executor_spec = config.get("executor")
     rules = PassRules.read(config.get("pass_conditions"))
+    mining = MiningRules.read(config["mining"]) if "mining" in config else None
+    episode_s = (
+        require_float(simulator["episode_s"], "episode_s", minimum=0.0, inclusive=False)
+        if "episode_s" in simulator
+        else None
+    )
     if "data_list" not in spec:
         raise ValueError("input needs a data_list")
     if not config.get("driver"):
@@ -530,9 +554,9 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
     data_list = _input_data_list(spec, simulator)
     named = _named_modes(data_list, simulator)
     modes = named or {mode}
+    sims = _simulator_configs(simulator, modes)
     built = build_driver(driver_spec, device=str(target))
     sensors = built.sensors
-    sims = _simulator_configs(simulator, modes)
     executor = ExecutorSpec(**require_mapping(executor_spec or {}, "executor"))
     perturbations = tuple(
         Perturbation(**require_mapping(p, "perturbations item"))
@@ -557,7 +581,7 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
         target,
         sims,
         None if named else mode,
-        float(simulator["episode_s"]) if "episode_s" in simulator else None,
+        episode_s,
         sensors,
         executor,
         perturbations,
@@ -565,7 +589,7 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
             spec.get("batch_size", SceneInput.batch_size), "batch_size", minimum=1
         ),
         scope=scope,
-        mining=MiningRules.read(config["mining"]) if "mining" in config else None,
+        mining=mining,
     )
     if isinstance(built, BindsMapResources):
         built.bind_map_resources(source.dataset.osm_resource)
