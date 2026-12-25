@@ -373,7 +373,7 @@ and read-only after subsequent reads. Model outputs are copied before handing
 them to scoring, so reuse of a model's buffers cannot change a result. All writes and drawing finish
 before a completion summary is published. Background failures propagate to the caller.
 
-`--launch-ranks N` starts one process per GPU (on the CPU without one), each with its own Source, adapter/map
+`--launch-ranks N` starts one process per GPU (on the CPU with `--device cpu` or without a GPU), each with its own Source, adapter/map
 caches and model. The shared `common.launch.shard` rule assigns complete recordings in contiguous shares,
 ordered by map so that a rank's recordings share maps and a map is loaded on as few ranks as possible; a
 recording larger than a share stays whole on one rank. Samples from one recording remain together in Source

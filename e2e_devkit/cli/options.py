@@ -103,7 +103,7 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
         "--launch-ranks",
         type=int,
         default=None,
-        help="launch this many ranks, one per visible GPU, and merge them into --output-dir",
+        help="launch this many ranks, one per visible GPU unless they run on the CPU, and merge them into --output-dir",
     )
 
 
@@ -131,10 +131,11 @@ def launch_ranks(args: argparse.Namespace, output_dir: Path, merge: Any) -> int:
     Each rank gets the arguments the command was given (`args.argv`, as `main` records them)
     without `--launch-ranks`, plus the `-v`/`-q` flags (`args.log_flags`). Rank r sees only the
     r-th entry of `CUDA_VISIBLE_DEVICES` (or of the visible GPUs), so a GPU listed k times runs
-    k ranks. With no GPU visible the ranks run on the CPU. Rank logs and the launch status are
-    under `output_dir/orchestration`.
+    k ranks. With `--device cpu` or no GPU visible the ranks run on the CPU, and there may be any
+    number of them. Rank logs and the launch status are under `output_dir/orchestration`.
     """
     import os
+    from itertools import takewhile
 
     import torch
 
@@ -146,12 +147,14 @@ def launch_ranks(args: argparse.Namespace, output_dir: Path, merge: Any) -> int:
     given.add_argument("--world-size")
     if any(v is not None for v in vars(given.parse_known_args(args.argv)[0]).values()):
         fail("--launch-ranks gives every rank its own --rank and --world-size; do not pass them")
-    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
-    devices = [d.strip() for d in visible.split(",") if d.strip()] if visible else []
-    devices = devices or [str(index) for index in range(torch.cuda.device_count())]
+    devices: list[str] = []
+    if not args.device.startswith("cpu"):
+        visible = map(str.strip, os.environ.get("CUDA_VISIBLE_DEVICES", "").split(","))
+        # CUDA reads the list up to its first negative number, so -1 hides every GPU.
+        devices = list(takewhile(lambda d: not d.startswith("-"), filter(None, visible)))
+        devices = devices or [str(index) for index in range(torch.cuda.device_count())]
     if devices and len(devices) < ranks:
         fail(f"--launch-ranks {ranks} needs {ranks} GPUs, {len(devices)} visible")
-    # Without a GPU the ranks run on the CPU, as "auto" does.
     launcher = LocalDistributedLauncher(output_dir, world_size=ranks, devices=devices or None)
     result = launcher.run(
         launch_command(

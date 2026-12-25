@@ -264,6 +264,44 @@ def test_launch_ranks_refuses_an_explicit_rank_or_world_size(relaunched, tmp_pat
     assert relaunched == []
 
 
+@pytest.mark.parametrize(
+    ("visible", "device", "devices"),
+    [
+        ("3,5", "auto", ["3", "5"]),
+        ("0,0", "auto", ["0", "0"]),
+        ("0", "cpu", None),  # CPU ranks need no GPU each
+        ("-1", "auto", None),  # CUDA hides every GPU
+        ("", "auto", None),
+    ],
+)
+def test_launch_ranks_gives_gpus_only_to_ranks_that_use_one(
+    monkeypatch, tmp_path, visible, device, devices
+):
+    from e2e_devkit.common.launch import DistributedLaunchResult, LocalDistributedLauncher
+
+    given = []
+
+    def run(self, command, *, merge=None):
+        given.append(self.devices)
+        return DistributedLaunchResult("run", "failed", self.world_size, ())
+
+    monkeypatch.setattr(LocalDistributedLauncher, "run", run)
+    monkeypatch.setattr("torch.cuda.device_count", lambda: 0)  # only the list decides
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", visible)
+    args = [
+        "evaluate-closed-loop",
+        "job.yaml",
+        "--output-dir",
+        str(tmp_path),
+        "--device",
+        device,
+        "--launch-ranks",
+        "2",
+    ]
+    assert main(args) == 1
+    assert given == [devices]
+
+
 @pytest.mark.parametrize(("rows", "code"), [("", 0), ("route-a,RuntimeError('x')\n", 1)])
 def test_launched_closed_loop_exits_1_when_the_merged_failures_list_a_route(
     monkeypatch, tmp_path, rows, code
