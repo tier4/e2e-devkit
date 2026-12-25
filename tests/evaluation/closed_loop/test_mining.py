@@ -123,13 +123,14 @@ def test_a_collision_that_began_slowly_takes_the_verdict_of_its_first_contact() 
     assert (second["contact_kind"], second["at_fault"]) == ("NONE", False)
 
 
-def test_by_default_only_crossing_a_border_is_an_offence() -> None:
-    results = _results(2)
+def test_by_default_touching_or_crossing_a_border_is_an_offence() -> None:
+    results = _results(3)
     results["border_m"][0, 9:] = 0.01
-    results["border_m"][1, 9:] = -0.01
-    near, over = mined_records(_extras(2), results, 1, MiningRules())
+    results["border_m"][1, 9:] = 0.0
+    results["border_m"][2, 9:] = -0.01
+    near, *hits = mined_records(_extras(3), results, 1, MiningRules())
     assert near["outcome"] == "clean"
-    assert (over["offence"], over["offence_tick"]) == ("road_border", 9)
+    assert [(hit["offence"], hit["offence_tick"]) for hit in hits] == [("road_border", 9)] * 2
 
 
 def test_a_frame_served_on_several_credited_ticks_is_credited_once() -> None:
