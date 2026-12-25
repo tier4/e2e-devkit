@@ -9,5 +9,7 @@ evaluators:
     # exact alignment. Predictions are interpolated to actual measurement times,
     # not vice versa. Times must be ordered and inside the prediction horizon;
     # this tolerance does not permit extrapolation. Unknown times use row times.
-    # Missing frames or a horizon with no observed boxes raise instead of passing.
+    # Missing frames raise, and so does a recorded future without any box. A horizon with no
+    # observed box, in a Scene that records one later, is unmeasured (status_code 2): no verdict,
+    # and success_rate_percent is null.
     timestamp_tolerance_s: 0.2

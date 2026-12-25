@@ -618,8 +618,8 @@ def test_the_runner_checks_a_case_s_recorded_future_over_its_span(tmp_path):
 
 def test_a_neighbour_seen_only_after_the_span_leaves_it_unmeasured_on_both_paths():
     """With every annotation frame valid but empty until a neighbour appears after 3 s, a 2 s span
-    has nothing to hit: the Scene evaluator passes with `status_code` 2 and an unmeasured
-    clearance, as the tensor metric `evaluate_object_avoidance` does; over the whole 8 s the
+    has nothing to hit: the Scene evaluator gives no verdict, with `status_code` 2 and an
+    unmeasured clearance, as the tensor metric `evaluate_object_avoidance` does; over the whole 8 s the
     neighbour is hit.
     """
     from t4scene.data.objects import BoxObjects, Objects, ObjectSequence
@@ -644,7 +644,7 @@ def test_a_neighbour_seen_only_after_the_span_leaves_it_unmeasured_on_both_paths
     inputs = EvaluatorInput(planning_scene=recorded, planner_output=prediction(), span_s=2.0)
     spanned = ObjectAvoidanceEvaluator().evaluate(inputs)
     details = spanned.diagnostics["object_avoidance"]["details"]["object_avoidance"]
-    assert spanned.passed is True
+    assert spanned.passed is None and spanned.metrics == {"success_rate_percent": None}
     assert details["status_code"] == 2
     assert np.isnan(details["min_clearance_m"])
     assert ObjectAvoidanceEvaluator().evaluate(replace(inputs, span_s=None)).passed is False
@@ -717,7 +717,7 @@ def test_a_span_takes_the_neighbours_observed_within_it_by_their_own_clocks():
         scene(), lambda r, t: (box_at(3.0), None, t + 50_000_000) if r == row else (None, None, t)
     )
     after = ObjectAvoidanceEvaluator().evaluate(replace(inputs, planning_scene=late))
-    assert after.passed is True
+    assert after.passed is None
     assert after.diagnostics["object_avoidance"]["details"]["object_avoidance"]["status_code"] == 2
 
 
@@ -744,7 +744,7 @@ def test_a_horizon_setting_does_not_change_whether_a_spanned_case_is_scored():
     for parameters in ({}, {"horizon_s": 3.0}):
         result = ObjectAvoidanceEvaluator(**parameters).evaluate(inputs)
         details = result.diagnostics["object_avoidance"]["details"]["object_avoidance"]
-        assert result.passed is True and details["status_code"] == 2
+        assert result.passed is None and details["status_code"] == 2
         direct = evaluate_object_avoidance(
             xy_yaw_to_xy_cos_sin(float64(prediction().poses[0]))[None],
             data,
@@ -866,7 +866,8 @@ def test_a_span_with_no_row_observed_within_it_is_unmeasured_through_the_runner(
     (result,) = runner.score_batch([("x", ["object_avoidance"], inputs)])
     assert not result.errors
     details = avoidance_details(result.evaluators["object_avoidance"])
-    assert result.evaluators["object_avoidance"].passed is True
+    assert result.evaluators["object_avoidance"].passed is None
+    assert runner.aggregate([result])["object_avoidance"] == {}  # in no success rate
     assert details["status_code"] == 2 and np.isnan(details["min_clearance_m"])
     assert details["horizon_s"] == pytest.approx(0.1)
 

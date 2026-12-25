@@ -594,7 +594,8 @@ neighbours observed within the span by their own clocks (rows up to the timestam
 tolerance past it are read for that), and projects or checks nothing observed after it;
 the clocks of those later rows are not checked against the tolerance either. It reports
 the span as the time judged, however many rows were observed within it, and a span with
-no row observed within it is unmeasured (`status_code` 2).
+no row observed within it is unmeasured (`status_code` 2). An unmeasured case, with or without
+a span, has no verdict: its `success_rate_percent` is null and it is left out of that mean.
 Whether the Scene records any neighbour is asked of its whole recorded future, so a
 neighbour seen only after the span leaves the span unmeasured (`status_code` 2)
 whatever the horizon setting. It is recorded in the case metadata; `None` keeps each
