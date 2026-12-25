@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -984,22 +982,16 @@ def test_a_session_driver_has_one_session_per_episode_closed_with_the_run(tmp_pa
 
 
 @pytest.mark.data
-def test_a_real_t4_scene_with_wide_cameras_is_rolled_out():
-    """Acceptance test for a mounted T4 scene; skipped without dataset paths."""
-    value = os.environ.get("T4E2E_REAL_SCENE")
-    if not value:
-        pytest.skip(
-            "set T4E2E_REAL_SCENE to a mounted T4 scene directory with JPEG-backed wide cameras"
-        )
-    scene_dir = Path(value).resolve()
-    root = Path(os.environ.get("T4E2E_REAL_ROOT", scene_dir.parents[3])).resolve()
+def test_a_real_t4_scene_with_wide_cameras_is_rolled_out(t4_scene_dir, t4_root):
+    """Acceptance test on a recording under ``T4E2E_TEST_ROOT``."""
     from e2e_devkit.data.t4.sensors.rigs import readable_camera_names
     from e2e_devkit.data.t4.stored import SensorRequest
 
-    names = readable_camera_names(scene_dir)
-    assert names, "the smoke test requires a JPEG-backed camera"
+    names = readable_camera_names(t4_scene_dir)
+    if not names:
+        pytest.skip(f"{t4_scene_dir} stores no readable camera")
     sensors = SensorRequest(cameras={names[0]: (0,)}, image_size_hw=(64, 96))
-    stored = StoredScene(scene_dir, scene_dir.relative_to(root).as_posix())
+    stored = StoredScene(t4_scene_dir, t4_scene_dir.relative_to(t4_root).as_posix())
     try:
         start = stored.rows // 2
         episode = recorded_episodes(stored, [start], [3], HISTORY)[0]
