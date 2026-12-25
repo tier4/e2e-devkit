@@ -11,6 +11,8 @@ What users of the devkit will notice in each release, newest first.
   and BLAS library in it follows it.
 - `evaluate-closed-loop` gives a driver that implements `BindsMapResources` the dataset's stored
   Lanelet2 OSM, as `evaluate-scene-open-loop` already did.
+- `t4e2e visualize --rollout` fills its whole view with the map and the vehicles when the simulated ego
+  is far from the recorded one. The far side of the view used to be empty.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions

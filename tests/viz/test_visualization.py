@@ -240,6 +240,32 @@ class TestRenderedViews:
         with pytest.raises(ValueError, match="finite"):
             prediction_bev(gt * np.nan, None, scene=scene)
 
+    def test_a_rollout_is_drawn_with_what_is_around_its_own_ego(self):
+        from dataclasses import replace
+
+        import torch
+        from t4scene.data.objects import BoxObjects, Objects, ObjectSequence
+
+        from e2e_devkit.viz.render.views import rollout_bev
+        from tests.fixtures.maps import scene_with_native_map
+
+        scene = scene_with_native_map()  # its recorded ego is at x = -10 m of the recording
+        car = Objects(
+            boxes=BoxObjects(
+                positions=np.array([[45.0, 0.0, 0.0]]),
+                dimensions=np.array([[2.0, 4.0, 1.5]]),
+                headings=np.zeros(1),
+            )
+        )
+        with_car = replace(
+            scene, annotations=ObjectSequence.from_frames([car] * len(scene.timestamps_ns))
+        )
+        # The simulated ego is 20 m ahead: the car is 25 m from it, and 45 m from the recorded ego.
+        driven = torch.tensor([[10.0, 0.0, 1.0, 0.0]], dtype=torch.float64)
+        rollouts = {"driver": (driven, 5.0, driven[:0, :2])}
+        empty, drawn = (rollout_bev(s, rollouts, view_half_m=40.0) for s in (scene, with_car))
+        assert (drawn != empty).any()
+
 
 def test_project_to_image_applies_distortion_and_depth_mask():
     camera = Camera(
