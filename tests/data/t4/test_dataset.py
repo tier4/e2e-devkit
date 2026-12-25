@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import shutil
 from dataclasses import replace
 
 import numpy as np
@@ -121,9 +123,7 @@ def test_validate_dataset_rejects_missing_scene_file(tmp_path):
 @pytest.mark.parametrize("shared_root", [False, True])
 def test_a_snapshot_is_of_the_index_the_source_read(tmp_path, shared_root):
     """An index replaced after the source opened it does not change the source's snapshot, a
-    source opened after does see it, and so does a Scene file rewritten in place."""
-    import os
-
+    source opened after does see it, and so does a Scene file that changed size."""
     index_root = tmp_path / "index"
     payload_root = tmp_path / "payloads" if shared_root else index_root
     writer = SceneDatasetWriter(
@@ -140,9 +140,19 @@ def test_a_snapshot_is_of_the_index_the_source_read(tmp_path, shared_root):
     assert source.snapshot() == opened
     assert SceneSource(index_root).snapshot() != opened
     scene_file = payload_root / "scenes" / "0.pb"
-    stat = scene_file.stat()
-    os.utime(scene_file, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    scene_file.write_bytes(scene_file.read_bytes() + b"\0")
     assert source.snapshot() != opened
+
+
+def test_a_copy_of_a_dataset_has_the_same_snapshot(tmp_path):
+    writer = SceneDatasetWriter(
+        tmp_path / "a", profile={"mode": "window", "grid": {"interval_ns": 1}}
+    )
+    writer.write(T4Scene(SceneMetadata("a"), np.array([10]), 0))
+    writer.finish()
+    shutil.copytree(tmp_path / "a", tmp_path / "b", copy_function=shutil.copyfile)
+    os.utime(tmp_path / "b" / "scenes" / "0.pb", ns=(0, 0))  # the same bytes, another file time
+    assert SceneSource(tmp_path / "b").snapshot() == SceneSource(tmp_path / "a").snapshot()
 
 
 def test_dataset_selection_and_stored_start_poses(tmp_path):

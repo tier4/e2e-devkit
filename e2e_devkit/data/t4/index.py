@@ -284,13 +284,14 @@ class RangeIndex:
 
 
 def dataset_snapshot(raw: bytes, root: Path, paths: Iterable[str]) -> str:
-    """The identity of a Scene dataset: its index bytes and the size and mtime of its payloads.
+    """The identity of a Scene dataset: its index bytes and the size of its payloads.
 
     ``raw`` is the index file's content. ``root`` is the root the Source resolved when it opened.
     ``paths`` are the dataset-relative payloads the caller selects (de-duplicated and sorted here).
-    For each, the file's size and modification time now are included, None for one that cannot be
-    stat-ed. Republishing a Scene at the same path, even under the same Scene ID, changes the
-    identity. It costs one stat per path.
+    For each, the file's size now is included, None for one that cannot be stat-ed. It costs one
+    stat per path. File times are left out, so a copy of a dataset has the same identity. A Scene
+    file rewritten at the same size under an unchanged index is not seen here: the index holds its
+    SHA-256, which reading checks (stored windows read with ``validate=False`` are not checked).
 
     A data list's index holds the content digests of its recordings, so its bytes identify them.
     """
@@ -300,7 +301,7 @@ def dataset_snapshot(raw: bytes, root: Path, paths: Iterable[str]) -> str:
             stat = (root / relative).stat()
         except OSError:
             # Recorded as missing: the case that reads the file fails on its own.
-            files.append([relative, None, None])
+            files.append([relative, None])
         else:
-            files.append([relative, stat.st_size, stat.st_mtime_ns])
+            files.append([relative, stat.st_size])
     return fingerprint({"index": hashlib.sha256(raw).hexdigest(), "files": files})

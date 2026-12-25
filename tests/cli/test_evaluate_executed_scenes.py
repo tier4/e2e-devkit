@@ -453,8 +453,6 @@ def test_an_execution_given_through_a_linked_index_is_read_where_the_link_points
 
 
 def test_a_scene_file_changed_while_a_rank_judges_stops_the_rank(tmp_path, monkeypatch, capsys):
-    import os
-
     from e2e_devkit.evaluation.closed_loop import executed_scenes
 
     raw = routed_recording()
@@ -466,8 +464,7 @@ def test_a_scene_file_changed_while_a_rank_judges_stops_the_rank(tmp_path, monke
     def judged_while_republished(*args, **kwargs):
         result = judge(*args, **kwargs)
         (scene_file,) = (tmp_path / "model-a" / "scenes").iterdir()
-        stat = scene_file.stat()
-        os.utime(scene_file, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+        scene_file.write_bytes(scene_file.read_bytes() + b"\0")
         return result
 
     monkeypatch.setattr(executed_scenes, "judge_executed_scenes", judged_while_republished)
