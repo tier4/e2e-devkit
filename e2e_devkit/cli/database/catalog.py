@@ -60,11 +60,8 @@ def _sql(args: argparse.Namespace) -> int:
     with open_catalog(args.catalog) as catalog:
         if args.store:
             catalog.attach_store(args.store)
-        rows = catalog.sql(args.statement, args.params)
-        header = (
-            None if args.no_header or not rows else catalog.columns(args.statement, args.params)
-        )
-        print_tsv(rows, header)
+        names, rows = catalog.select(args.statement, args.params)
+        print_tsv(rows, None if args.no_header or not rows else names)
     return 0
 
 

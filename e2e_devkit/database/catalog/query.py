@@ -13,18 +13,23 @@ would let a publish landing mid-query mix rows from two builds with nothing to
 show for it.
 
 ``where`` fragments are interpolated, because there is no other way to spell an
-arbitrary predicate.  The connection is read-only over files the caller can
-already read, so the blast radius of a hostile fragment is a slow query.
+arbitrary predicate.  A caller's statement runs only if it is a single one that
+reads, over files the caller can already read, so the blast radius of a hostile
+fragment is a slow query.
 """
 
 from __future__ import annotations
 
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
 
+from e2e_devkit.common.errors import DevkitError
 from e2e_devkit.database.catalog.publish import read_manifest, resolve
 from e2e_devkit.database.catalog.schema import TABLES
+
+if TYPE_CHECKING:
+    import duckdb
 
 __all__ = [
     "TRAINABLE_DERIVED",
@@ -157,6 +162,27 @@ class Catalog:
             ") = 1"
         )
 
+    def _run(self, statement: str, params: _Params) -> duckdb.DuckDBPyConnection:
+        """Run one statement that reads; refuse anything else."""
+
+        import duckdb
+
+        # DuckDB types WITH, FROM, DESCRIBE, SUMMARIZE and SHOW as SELECT too. EXPLAIN is its own
+        # type and is refused: EXPLAIN ANALYZE runs the statement it explains, a COPY included.
+        statements = self._db.extract_statements(statement)
+        if [s.type for s in statements] != [duckdb.StatementType.SELECT]:
+            raise DevkitError(
+                "a catalog runs only one statement that reads: SELECT, WITH, FROM, DESCRIBE, "
+                "SUMMARIZE or SHOW (a PIVOT must list its values with IN)"
+            )
+        return self._db.execute(statements[0], _bind(params))
+
+    def select(self, statement: str, params: _Params = ()) -> tuple[list[str], list[tuple]]:
+        """:return: the column names and the rows of ``statement``, from one run of it."""
+
+        cursor = self._run(statement, params)
+        return [description[0] for description in cursor.description], cursor.fetchall()
+
     def rows(self, statement: str, params: _Params = ()) -> list[dict]:
         """Run a statement and return dict rows.
 
@@ -165,9 +191,8 @@ class Catalog:
         by name.
         """
 
-        cursor = self._db.execute(statement, _bind(params))
-        names = [description[0] for description in cursor.description]
-        return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+        names, rows = self.select(statement, params)
+        return [dict(zip(names, row, strict=True)) for row in rows]
 
     def one(self, statement: str, params: _Params = ()) -> Optional[dict]:
         """:return: the first row as a dict, or ``None`` if there is none."""
@@ -183,13 +208,7 @@ class Catalog:
         write faster than anyone can wrap it.
         """
 
-        return self._db.execute(statement, _bind(params)).fetchall()
-
-    def columns(self, statement: str, params: _Params = ()) -> list[str]:
-        """:return: the column names ``statement`` would produce."""
-
-        cursor = self._db.execute(statement, _bind(params))
-        return [description[0] for description in cursor.description]
+        return self._run(statement, params).fetchall()
 
     def scenes(
         self,

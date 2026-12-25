@@ -9,6 +9,9 @@ What users of the devkit will notice in each release, newest first.
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a
   rank also starts with `OMP_NUM_THREADS` set to that share, unless you set it yourself; every OpenMP
   and BLAS library in it follows it.
+- `t4e2e database catalog sql` and `--where` run one statement that reads, and run it once. `COPY`,
+  `CREATE`, `INSTALL`, `EXPLAIN` and a second statement are refused: they used to run, and could write
+  files. In Python, `Catalog.select` returns the column names and the rows; `Catalog.columns` is gone.
 - `evaluate-closed-loop` gives a driver that implements `BindsMapResources` the dataset's stored
   Lanelet2 OSM, as `evaluate-scene-open-loop` already did.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
