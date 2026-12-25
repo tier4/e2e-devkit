@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from e2e_devkit.common.errors import DevkitError
 from e2e_devkit.common.launch import (
     LocalDistributedLauncher,
     RankInfo,
@@ -31,6 +32,8 @@ def test_rank_info_comes_from_the_launcher_environment():
     assert RankInfo().directory(Path("out")) == Path("out")
     with pytest.raises(ValueError):
         RankInfo.from_environment({"RANK": "4", "WORLD_SIZE": "4"})
+    with pytest.raises(DevkitError, match="WORLD_SIZE is set but RANK is not"):
+        RankInfo.from_environment({"WORLD_SIZE": "1"})
 
 
 @pytest.mark.parametrize("total", [0, 1, 7, 10, 48])
