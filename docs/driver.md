@@ -329,7 +329,10 @@ different things in each mode.
 
 Each row starts on its first recorded frame and ends at its goal (within `goal_reach_m` of the last
 replayed frame), after diverging (more than 50 m from the recorded path for 30 ticks), or after three
-times the recording's duration. The tick is the Scene's frame interval; the Driver is asked for a plan every tick unless
+times the recording's duration. An ego that starts within reach of its goal, such as one that waits at
+a light for the whole row, ends there only once the last recorded frame is served; if it drives off
+instead, it runs on until it diverges or reaches the step limit.
+The tick is the Scene's frame interval; the Driver is asked for a plan every tick unless
 `simulator.replan_steps` says otherwise, and the ego follows its plan through its executor.
 A stalled ego is unstuck, first by widening the frame search, then by teleporting it to the recording.
 Recorded agents are replayed from the recorded frame nearest the ego. This is the `reproducer`

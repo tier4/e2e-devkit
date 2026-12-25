@@ -268,20 +268,31 @@ def test_frames_on_the_clock_play_on_while_the_ego_waits() -> None:
     assert repeated == [False] * 12 + [True] * 4
 
 
-def test_frames_on_the_clock_end_at_the_goal_only_once_the_goal_frame_is_served() -> None:
-    """A stopped recording starts within reach of its goal: frames on the clock play it to the goal frame before the route ends as `goal`, where pose-keyed frames end it at reset."""
+@pytest.mark.parametrize("on_clock", [False, True])
+def test_a_stopped_recording_plays_to_its_goal_frame(on_clock) -> None:
+    """A stopped recording starts within reach of its goal: whichever way its frames are chosen, it plays to the goal frame before the route ends as `goal`."""
     route = np.zeros((12, 3))
-    episodes = _on_clock(sim_episodes(_car_alongside(route), route, 12, max_steps=30))
-    config = SimulatorConfig()
-    on_clock = BatchedReplaySimulator(
-        episodes, PlacedTrackingExecutor(), replace(config, frames_on_clock=True)
+    sim = BatchedReplaySimulator(
+        _on_clock(sim_episodes(_car_alongside(route), route, 12, max_steps=30)),
+        PlacedTrackingExecutor(),
+        SimulatorConfig(frames_on_clock=on_clock),
     )
-    served, _ = _waiting_run(on_clock)
+    served, _ = _waiting_run(sim)
     assert served == list(range(12))
-    assert int(on_clock.termination[0]) == GOAL
-    by_pose = BatchedReplaySimulator(episodes, PlacedTrackingExecutor(), config)
-    assert _waiting_run(by_pose)[0] == []
-    assert int(by_pose.termination[0]) == GOAL
+    assert int(sim.termination[0]) == GOAL
+
+
+def test_an_ego_that_drives_to_its_goal_ends_within_reach_of_it() -> None:
+    """An ego that starts farther than `goal_reach_m` from its goal ends on arriving within reach, before the goal frame is served."""
+    route = sim_route(40, 0)
+    config = SimulatorConfig()
+    sim = BatchedReplaySimulator(
+        sim_episodes(_store(route), route, 40), PlacedTrackingExecutor(), config
+    )
+    served = _run(sim)
+    assert int(sim.termination[0]) == GOAL
+    assert max(served) < 39
+    assert route[39, 0] - float(sim.pose[0, 0]) == pytest.approx(config.goal_reach_m, abs=0.5)
 
 
 def test_frames_on_the_clock_keep_the_recording_cadence() -> None:

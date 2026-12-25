@@ -354,6 +354,7 @@ class BatchedReplaySimulator:
         for name, value, kind in EPISODE_STATE:
             setattr(self, name, torch.full((size,), value, dtype=kind or dtype, device=device))
         self.record: dict[str, list[torch.Tensor]] = {}
+        self.started_near_goal = self._within_goal_reach()
         self._terminate()
         return self._observe()
 
@@ -683,23 +684,27 @@ class BatchedReplaySimulator:
         self.teleports = self.teleports + teleport.long()
         return teleport
 
-    def _terminate(self) -> None:
-        """End running rows on the step limit and the goal (with frames on the clock, once the goal frame is served).
-
-        A row that reaches its goal on its last allowed tick ends on the goal. Divergence is judged in
-        `_measure_deviation`.
-        """
-        config = self.config
-        running = self.termination == RUNNING
+    def _within_goal_reach(self) -> torch.Tensor:
+        """Which egos `(B,)` are within `goal_reach_m` of their goal."""
         goal = self.episodes.route_poses[self.rows, self.episodes.goal_index, :2]
         distance = torch.linalg.vector_norm(goal - self.pose[:, :2], dim=-1)
+        return distance < self.config.goal_reach_m
+
+    def _terminate(self) -> None:
+        """End running rows on the step limit and the goal.
+
+        An ego that started within reach of its goal, and every ego with frames on the clock, ends
+        there only once the goal frame is served. A row that reaches its goal on its last allowed tick
+        ends on the goal. Divergence is judged in `_measure_deviation`.
+        """
+        running = self.termination == RUNNING
         code = torch.full_like(self.termination, RUNNING)
-        reached_goal = distance < config.goal_reach_m
-        if config.frames_on_clock:
-            # The recording plays on the clock, so an ego within reach of the goal before the goal
-            # frame is served (a scene that starts there, or an early arrival) would end the
-            # route before the rest of its scene plays.
-            reached_goal = reached_goal & (self.selector.reached >= self.episodes.goal_index)
+        # An ego that starts within reach of its goal (one that waits at a light, say) has driven
+        # nothing yet, and a recording on the clock plays on after an early arrival: neither may
+        # end the route before the rest of its scene plays.
+        plays_out = self.started_near_goal | self.config.frames_on_clock
+        served = self.selector.reached >= self.episodes.goal_index
+        reached_goal = self._within_goal_reach() & (served | ~plays_out)
         code = torch.where(self.ticks >= self.episodes.max_steps, MAX_STEPS, code)
         code = torch.where(reached_goal, GOAL, code)
         self.termination = torch.where(running, code, self.termination)
