@@ -1065,6 +1065,38 @@ def test_lane_change_reads_the_lanelet_under_the_last_recorded_pose():
     assert out["lane_half_width_right_m"].tolist() == [1.0, 1.5]
 
 
+def test_lane_change_scores_scenes_on_different_maps_in_one_call_as_each_alone(geometry_scene):
+    """Predictions of two Scenes on different maps, with two lanelets and with one, are scored in one kernel call per grid and give each prediction's own `evaluate` result, passed or failed."""
+    from dataclasses import replace
+
+    from lanelet2.core import LaneletMap
+
+    recorded, lane, _, _ = geometry_scene
+    native = LaneletMap()
+    native.add(lane)
+    other = replace(recorded, map=replace(recorded.map, lanelet_map=native))
+    lanes = [evidence_alone(value, keys=("lanes",))["lanes"] for value in (recorded, other)]
+    assert [value.shape[1] for value in lanes] == [2, 1]
+    outputs = [prediction() for _ in range(3)]
+    for output, shift in zip(outputs, (0.0, 1.0, 3.0), strict=True):
+        output.poses[0][:, 1] = np.linspace(0, shift, 80)
+    inputs = [
+        EvaluatorInput(planning_scene=value, planner_output=output, span_s=span)
+        for value in (recorded, other)
+        for output in outputs
+        for span in (None, 6.0)
+    ]
+    evaluator = LaneChangeEvaluator()
+    expected = [json.dumps(encode(evaluator.evaluate(item)), sort_keys=True) for item in inputs]
+    calls = []
+    function = evaluator.function
+    evaluator.function = lambda *args, **kwargs: calls.append(1) or function(*args, **kwargs)
+    results = evaluator.evaluate_batch(inputs)
+    assert [json.dumps(encode(result), sort_keys=True) for result in results] == expected
+    assert len(calls) == 2  # one per grid: the 8 s horizon and the 6 s span
+    assert {result.passed for result in results} == {True, False}
+
+
 def _straight_route_lane(length_m: float) -> torch.Tensor:
     """One straight 3.5 m wide route lane `(1, 1, P, 8)` along +x from the origin, a point every metre."""
     xs = torch.arange(0.0, length_m + 1e-9, 1.0, dtype=torch.float64)

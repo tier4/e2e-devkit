@@ -13,6 +13,7 @@ from e2e_devkit.evaluation.evaluators.behavior.metrics import (
     MetricEvaluation,
     judged_steps,
     optional_horizon,
+    recorded_steps,
     span_details,
     step_seconds,
 )
@@ -266,13 +267,6 @@ def stop_positions(
     return torch.where(stopped, median, terminal), stopped
 
 
-def recorded_counts(future: torch.Tensor) -> torch.Tensor:
-    """The number `(B,)` of leading recorded poses `[x, y, cos, sin, ...]` of futures `(B, T, D)` before their zero padding, at least one, as `metrics.recorded_steps` counts them."""
-    real = torch.hypot(future[..., 2], future[..., 3]) > 0.5
-    gap = torch.where(real.all(dim=-1), real.shape[-1], (~real).to(torch.int8).argmax(dim=-1))
-    return gap.clamp(min=1)
-
-
 @torch.no_grad()
 def evaluate_stop_overshoot(
     ego_trajs: torch.Tensor,
@@ -304,7 +298,7 @@ def evaluate_stop_overshoot(
     if not bool(chain.found.all()):
         raise ValueError("route_lanes contains no usable centerline")
     gt_future = data["ego_agent_future"]
-    steps = torch.minimum(recorded_counts(gt_future).to(asked), asked)
+    steps = torch.minimum(recorded_steps(gt_future).to(asked), asked)
     gt_xy = gt_future[..., :2].double().expand(batch_size, -1, -1)
     gt_s, gt_stopped = stop_positions(gt_xy, chain, steps, step_s, standstill)
     pred_s, pred_stopped = stop_positions(

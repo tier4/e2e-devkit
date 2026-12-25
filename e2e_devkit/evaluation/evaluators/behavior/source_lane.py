@@ -23,16 +23,17 @@ SOURCE_PATH_MARGIN_M = 20.0
 
 
 def valid_point_mask(lane: torch.Tensor) -> torch.Tensor:
-    """The rows of a lanelet `(P, D)` that hold a point, not padding."""
-    return lane[:, :4].abs().sum(dim=-1) > PADDING_NORM
+    """The rows of lanelets `(..., P, D)` that hold a point, not padding."""
+    return lane[..., :4].abs().sum(dim=-1) > PADDING_NORM
 
 
-def lane_half_widths(lane: torch.Tensor) -> tuple[float, float]:
-    """The median `(left, right)` boundary offset length of a lanelet's points."""
-    points = lane[valid_point_mask(lane)]
+def lane_half_widths(lane: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """The median `(left, right)` boundary offset lengths `(...)` of the points of lanelets `(..., P, D)`."""
+    padding = ~valid_point_mask(lane)
+    left, right = lane[..., 4:6].norm(dim=-1), lane[..., 6:8].norm(dim=-1)
     return (
-        float(points[:, 4:6].norm(dim=-1).median()),
-        float(points[:, 6:8].norm(dim=-1).median()),
+        left.masked_fill(padding, torch.nan).nanmedian(dim=-1).values,
+        right.masked_fill(padding, torch.nan).nanmedian(dim=-1).values,
     )
 
 
@@ -55,14 +56,12 @@ class SourcePaths:
     lanelets: torch.Tensor
     heading_aligned: torch.Tensor
 
-    def segments(self, scene: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Scene `scene`'s path as its non-degenerate segments, starts and ends `(K, 2)`, and the lanelet that owns each segment's end `(K,)`."""
-        path = self.path[scene][self.point_valid[scene]]
-        starts, ends = path[:-1], path[1:]
-        kept = (ends - starts).norm(dim=-1) > MIN_SEGMENT_M
-        end_points = torch.nonzero(kept).squeeze(-1) + 1
-        owners = self.lanelets[scene, torch.searchsorted(self.boundary[scene], end_points)]
-        return starts[kept], ends[kept], owners
+    def segments(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """The paths' segments, starts and ends `(G, K, 2)`, and which of them `(G, K)` are longer than `MIN_SEGMENT_M`, not degenerate or padding; segment `i` joins the path points `i` and `i + 1`."""
+        points = int(self.point_valid.sum(-1).max())
+        starts, ends = self.path[:, : points - 1], self.path[:, 1:points]
+        kept = self.point_valid[:, 1:points] & ((ends - starts).norm(dim=-1) > MIN_SEGMENT_M)
+        return starts, ends, kept
 
 
 def _source_lanelet(
