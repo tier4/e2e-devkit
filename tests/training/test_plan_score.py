@@ -11,7 +11,7 @@ from t4scene import OutputProducer
 from e2e_devkit.data.t4 import plan_files
 from e2e_devkit.data.t4.plan_files import batch_plans, read_ego_plans
 from e2e_devkit.evaluation.open_loop import job
-from e2e_devkit.training.plan_score import PlanScoreCallback, publish_score_report
+from e2e_devkit.training.plan_score import PlanScoreCallback, group_metrics, publish_score_report
 from tests.fixtures.datalist import identified
 from tests.fixtures.scene import make_scene, window_manifest
 
@@ -167,6 +167,26 @@ def test_no_scores_fail_the_epoch_and_point_to_the_report(tmp_path, monkeypatch,
     failure = (callback.validation_dir(1, 8) / "score-failed").read_text()
     assert "no validation metrics" in failure and str(callback.report_path(1, 8)) in failure
     assert callback.last_report_path == previous
+
+
+def test_group_metrics_are_keyed_by_metric_name():
+    group = {
+        "pdms": {"num_scenes": 3.0, "score": 0.5, "comfort": None},
+        "displacement": {"ade_m": {"mean": 0.4, "sum": 1.2, "count": 3}},
+    }
+    assert group_metrics(group) == {"score": 0.5, "ade_m": 0.4}
+
+
+def test_group_metrics_refuse_one_name_from_two_evaluators():
+    group = {"near": {"ade_m": {"mean": 0.4}}, "far": {"ade_m": {"mean": 1.9}}}
+    with pytest.raises(ValueError, match="evaluators 'near' and 'far' both report 'ade_m'"):
+        group_metrics(group)
+
+
+@pytest.mark.parametrize("value", [float("nan"), {"mean": float("inf")}])
+def test_group_metrics_refuse_a_nonfinite_value(value):
+    with pytest.raises(ValueError, match="evaluator 'near' reports a nonfinite 'ade_m'"):
+        group_metrics({"near": {"ade_m": value}})
 
 
 def test_a_failing_logger_does_not_fail_the_scored_epoch(caplog):
