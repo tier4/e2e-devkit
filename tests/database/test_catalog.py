@@ -394,6 +394,83 @@ class TestReading:
         assert summary["root"] and summary["rows"]["scene"] == 2
 
 
+class TestSqlCommand:
+    """``catalog sql`` and ``--where`` run one statement that reads, once."""
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "COPY (SELECT 1) TO '{out}'",
+            "EXPLAIN ANALYZE COPY (SELECT 1) TO '{out}'",
+            "SELECT 1; COPY (SELECT 1) TO '{out}'",
+            "CREATE TABLE t AS SELECT 1; SELECT * FROM t",
+            "ATTACH '{out}'",
+            "INSTALL '{out}'",
+            "SET memory_limit = '1GB'",
+            "",
+        ],
+    )
+    def test_a_statement_that_does_more_than_read_is_refused(
+        self, catalog, tmp_path, capsys, statement
+    ):
+        from e2e_devkit.cli import main
+
+        out = tmp_path / "written"
+        argv = ["database", "catalog", "sql", statement.format(out=out), "--catalog", str(catalog)]
+        assert main(argv) == 2
+        assert (
+            capsys.readouterr()
+            .err.splitlines()[-1]
+            .startswith("t4e2e: error: a catalog runs only one ")
+        )
+        assert not out.exists()
+
+    def test_a_where_predicate_cannot_add_a_statement(self, catalog, tmp_path, capsys):
+        from e2e_devkit.cli import main
+
+        out = tmp_path / "written"
+        where = f"true; COPY (SELECT 1) TO '{out}' --"
+        argv = ["database", "catalog", "scenes", "--catalog", str(catalog), "--where", where]
+        assert main(argv) == 2
+        assert not out.exists()
+
+    @pytest.mark.parametrize(
+        ("statement", "params", "header"),
+        [
+            ("SELECT scene_id AS a, scene_id AS a FROM scene WHERE scene_id = ?", ["1"], "a\ta"),
+            ("WITH s AS (SELECT scene_id FROM scene) FROM s", [], "scene_id"),
+            ("DESCRIBE scene", [], "column_name\tcolumn_type\tnull\tkey\tdefault\textra"),
+            ("PRAGMA version", [], "library_version\tsource_id\tcodename"),
+        ],
+    )
+    def test_a_statement_that_reads_prints_its_column_names_and_rows(
+        self, catalog, capsys, statement, params, header
+    ):
+        from e2e_devkit.cli import main
+
+        argv = ["database", "catalog", "sql", statement, *params, "--catalog", str(catalog)]
+        assert main(argv) == 0
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[0] == header and len(lines) > 1
+
+    def test_the_statement_runs_once(self, catalog, monkeypatch):
+        import duckdb
+
+        from e2e_devkit.cli import main
+
+        runs = []
+        execute = duckdb.DuckDBPyConnection.execute
+
+        def counted(connection, *args):
+            runs.append(args)
+            return execute(connection, *args)
+
+        monkeypatch.setattr(duckdb.DuckDBPyConnection, "execute", counted)
+        argv = ["database", "catalog", "sql", "SELECT 1", "--catalog", str(catalog)]
+        assert main(argv) == 0
+        assert len(runs) == 1
+
+
 class TestWhichDirectoriesAreScenes:
     """A scene is a directory holding ``t4scene/manifest.json``; nothing else counts."""
 
