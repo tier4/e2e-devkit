@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, NoReturn, Optional
 
@@ -41,6 +42,20 @@ def output_path(text: str) -> Path:
     if not text.strip():
         raise argparse.ArgumentTypeError("must name a path, not be empty")
     return Path(text)
+
+
+def at_least(minimum: int, kind: type[int] | type[float] = int) -> Callable[[str], float]:
+    """The type of an option that takes a finite number of `kind`, `minimum` or more; the parser refuses anything else."""
+
+    def number(text: str) -> float:
+        value = kind(text)
+        if not minimum <= value < math.inf:
+            finite = " and finite" if kind is float else ""
+            raise argparse.ArgumentTypeError(f"must be at least {minimum}{finite}, not {text}")
+        return value
+
+    number.__name__ = kind.__name__  # argparse names it: "invalid int value"
+    return number
 
 
 def add_device_option(parser: argparse.ArgumentParser, default: Optional[str] = "auto") -> None:
@@ -101,7 +116,7 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
     add_rank_options(parser)
     parser.add_argument(
         "--launch-ranks",
-        type=int,
+        type=at_least(1),
         default=None,
         help="launch this many ranks, one per visible GPU, and merge them into --output-dir",
     )
@@ -111,7 +126,9 @@ def add_workers_option(parser: argparse.ArgumentParser) -> None:
     """Add `--workers`, the number of worker processes (default: the usable CPUs)."""
     from e2e_devkit.common.parallel import usable_cpus
 
-    parser.add_argument("--workers", type=int, default=usable_cpus(), help="default: usable CPUs")
+    parser.add_argument(
+        "--workers", type=at_least(1), default=usable_cpus(), help="default: usable CPUs"
+    )
 
 
 def parse_named_paths(specs: Sequence[str], option: str) -> Dict[str, Path]:

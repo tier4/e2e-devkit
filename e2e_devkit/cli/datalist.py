@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator
 
-from e2e_devkit.cli.options import CliError, add_workers_option, output_path
+from e2e_devkit.cli.options import CliError, add_workers_option, at_least, output_path
 from e2e_devkit.common.artifact_io import write_text_atomic
 from e2e_devkit.common.provenance import build_provenance, format_provenance, refuse_dirty_tree
 from e2e_devkit.data.t4.constants import (
@@ -127,7 +127,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--center-stride",
-        type=int,
+        type=at_least(1),
         default=DEFAULT_CENTER_STRIDE,
         help="Scene rows between consecutive centres (default: %(default)s = 0.5 s)",
     )
@@ -184,16 +184,16 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "row's, which the official PDM scorer needs). Under current and future, "
         "scenes without annotations are skipped (default: %(default)s)",
     )
-    parser.add_argument("--max-scenes", type=int, default=None, help="stop after N scenes")
+    parser.add_argument("--max-scenes", type=at_least(1), default=None, help="stop after N scenes")
     parser.add_argument(
-        "--limit-per-scene", type=int, default=None, help="keep at most N rows per scene"
+        "--limit-per-scene", type=at_least(1), default=None, help="keep at most N rows per scene"
     )
     # On by default, for the same reason the build log is: the windows it drops
     # are ones no vehicle drove, and a list that silently contains them teaches
     # a teleport. 0 turns the gate off for a build that wants the raw corpus.
     parser.add_argument(
         "--max-ego-accel",
-        type=float,
+        type=at_least(0, float),
         default=DEFAULT_MAX_EGO_ACCEL,
         metavar="M_PER_S2",
         help=(

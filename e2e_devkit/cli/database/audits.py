@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict
 
-from e2e_devkit.cli.options import CliError, output_path, print_json
+from e2e_devkit.cli.options import CliError, at_least, output_path, print_json
 from e2e_devkit.database.annotation_audits import (
     DEFAULT_MAX_DISTANCE_M,
     DEFAULT_MAX_EXTENT_M,
@@ -243,13 +243,13 @@ def add_audits_commands(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--catalog", required=True, type=Path, help="published Parquet catalog")
     parser.add_argument(
         "--max-extent-m",
-        type=float,
+        type=at_least(0, float),
         default=None,
         help=f"longest side; default {DEFAULT_MAX_EXTENT_M:g}",
     )
     parser.add_argument(
         "--min-extent-m",
-        type=float,
+        type=at_least(0, float),
         default=None,
         help=f"shortest side; default {DEFAULT_MIN_EXTENT_M:g}",
     )
@@ -270,7 +270,7 @@ def add_audits_commands(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--catalog", required=True, type=Path, help="published Parquet catalog")
     parser.add_argument(
         "--max-distance-m",
-        type=float,
+        type=at_least(0, float),
         default=None,
         help=f"how far a box may sit from its ego pose; default {DEFAULT_MAX_DISTANCE_M:g} (LiDAR reaches ~100-200 m)",
     )
