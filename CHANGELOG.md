@@ -11,6 +11,8 @@ What users of the devkit will notice in each release, newest first.
   and BLAS library in it follows it.
 - `evaluate-closed-loop` gives a driver that implements `BindsMapResources` the dataset's stored
   Lanelet2 OSM, as `evaluate-scene-open-loop` already did.
+- Bird's-eye pictures and videos blend translucent shapes with what is under them: lane lines, lit
+  lanes and stop lines now show through the vehicles on them.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions

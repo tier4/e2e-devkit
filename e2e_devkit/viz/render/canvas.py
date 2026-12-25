@@ -81,7 +81,7 @@ class PilCanvas:
     """A square plot of the payload's viewport around the ego, rasterized to a PNG."""
 
     def __init__(self, payload: FramePayload, options: RenderOptions) -> None:
-        """Start the page, its axes and grid, and the scene layer drawn over them."""
+        """Start the page with its axes and grid, and the copy of it that the scene is drawn on."""
         self.options = options
         self.s = SUPERSAMPLE
         self.image = Image.new("RGB", (SIZE * self.s, SIZE * self.s), rgb(style.BACKGROUND))
@@ -99,7 +99,7 @@ class PilCanvas:
         self.box = (self.x0, self.y0, self.x0 + plot, self.y0 + plot)
         if options.axes:
             self._axes()
-        self._scene: Image.Image | None = Image.new("RGBA", self.image.size, (0, 0, 0, 0))
+        self._scene: Image.Image | None = self.image.copy()
         self.draw = self.blend = ImageDraw.Draw(self._scene, "RGBA")
 
     def px(self, points: Array) -> Array:
@@ -309,18 +309,17 @@ class PilCanvas:
         )
 
     def _paste_scene(self) -> None:
-        """Composite the scene layer over the page, clipped to the plot box."""
+        """Copy the plot box of the drawn scene to the page, which clips the scene to it."""
         if self._scene is None:
             return
         left, top, right, bottom = (round(value) for value in self.box)
-        plot = self._scene.crop((left, top, right, bottom))
-        self.image.paste(plot, (left, top), plot)
+        self.image.paste(self._scene.crop((left, top, right, bottom)), (left, top))
         self._scene = None
         self.draw = ImageDraw.Draw(self.image)
         self.blend = ImageDraw.Draw(self.image, "RGBA")
 
     def finish(self) -> None:
-        """Composite the scene and draw the box outline and axis titles over it."""
+        """Put the scene on the page and draw the box outline and axis titles over it."""
         self._paste_scene()
         if self.options.axes:
             self._frame_and_titles()
