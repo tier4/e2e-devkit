@@ -1,4 +1,4 @@
-"""NAVSIM metric versions and selection, extended comfort on plan pairs, and the frozen scoring window (its history length is a parameter of the comfort metric)."""
+"""NAVSIM metric versions and selection, extended comfort on plan pairs, and the comfort verdicts of NAVSIM's own code."""
 
 from __future__ import annotations
 
@@ -231,30 +231,47 @@ def test_extended_comfort_matches_the_navsim_reference_on_noisy_plan_pairs():
     assert {expected for expected, _ in verdicts} == {0.0, 1.0}
 
 
-def _swept_states(n_history: int, amplitude: float):
-    """One 4 s plan at 10 Hz behind ``n_history`` frames of history."""
-    total = n_history + 40
-    times = np.arange(total) * 0.1
-    states = np.zeros((total, reference.STATE_SIZE))
-    states[:, reference.STATE_ACC_X] = amplitude * np.sin(0.8 * times)
-    states[:, reference.STATE_ACC_Y] = 0.5 * amplitude * np.cos(2.4 * times)
+# The six verdicts of NAVSIM's own ``ego_is_comfortable`` (tags v1.1 and v2.2) on states of
+# ``_comfort_states``. Their angular rates are zero, so v2's move to the box centre changes nothing.
+NAVSIM_COMFORT = [
+    # wave, pulse, pulse rows, lateral, turn, v1.1, v2
+    (1.0, 0, 0, 1.0, 0.1, "111111", "111111"),
+    (3.0, 0, 0, 1.0, 0.1, "111111", "011011"),
+    (5.0, 0, 0, 1.0, 0.1, "011111", "010011"),
+    (0, -5.0, 6, 0, 0, "111111", "011011"),
+    (0, -6.0, 4, 0, 0, "111111", "011111"),
+    (0, -3.0, 8, 0, 0, "111111", "111111"),
+    (0, -3.0, 3, 0, 0, "111111", "111111"),
+    (0, 4.0, 5, 0, 0, "111111", "011111"),
+    (0, 2.0, 12, 0, 0, "111111", "111111"),
+    (0, -9.0, 10, 0, 0, "011011", "010011"),
+    (0, 0, 0, 4.0, 0, "111111", "110111"),
+    (0, 0, 0, 5.5, 0, "101111", "100111"),
+    (0, 0, 0, 8.0, 0, "101111", "100111"),
+    (0, 0, 0, 0, 0.3, "111111", "111111"),
+    (0, 0, 0, 0, 0.46, "111100", "111100"),
+    (0, 0, 0, 0, 0.6, "111100", "111100"),
+    (2.0, -2.0, 4, 3.0, 0.2, "111111", "111011"),
+    (0.5, 0, 0, 0.5, 0, "111111", "111111"),
+]
+
+
+def _comfort_states(wave, pulse, rows, lateral, turn):
+    """4 s at 10 Hz: a longitudinal wave with one square pulse, a lateral wave and a weaving heading."""
+    times = np.arange(41) * 0.1
+    states = np.zeros((41, reference.STATE_SIZE))
+    states[:, reference.STATE_ACC_X] = wave * np.sin(1.5 * times)
+    states[15 : 15 + rows, reference.STATE_ACC_X] += pulse
+    states[:, reference.STATE_ACC_Y] = lateral * np.cos(2.0 * times)
+    states[:, reference.STATE_HEADING] = turn * np.sin(2.0 * times)
     return states, times
 
 
-def test_the_history_length_moves_the_comfort_verdict_and_the_kernel_agrees():
-    """``ego_is_comfortable`` smooths with ``window_length=n_time`` -- history states plus the
-    plan's -- so the history count is a smoothing parameter applied to the plan itself, and a
-    scorer that let it follow the model would give every model its own ruler."""
-    flips = 0
-    for amplitude in np.arange(1.0, 6.0, 0.25):
-        verdicts = {}
-        for n_history in (30, 14):
-            states, times = _swept_states(n_history, amplitude)
-            expected = reference.ego_is_comfortable(states[None], times)[0]
-            actual = ego_is_comfortable_torch(
-                torch.as_tensor(states).unsqueeze(0), torch.as_tensor(times)
-            )[0].numpy()
-            np.testing.assert_array_equal(actual, expected)
-            verdicts[n_history] = actual
-        flips += not (verdicts[30] == verdicts[14]).all()
-    assert flips, "the history length must change the comfort verdict, or it could be a knob"
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_comfort_gives_the_verdicts_of_navsims_own_code(version):
+    states, times = zip(*(_comfort_states(*row[:5]) for row in NAVSIM_COMFORT), strict=True)
+    expected = [[flag == "1" for flag in row[5 + (version == "v2")]] for row in NAVSIM_COMFORT]
+    batch = np.stack(states)
+    actual = ego_is_comfortable_torch(torch.as_tensor(batch), torch.as_tensor(times[0]), version)
+    np.testing.assert_array_equal(actual.numpy(), expected)
+    np.testing.assert_array_equal(reference.ego_is_comfortable(batch, times[0], version), expected)

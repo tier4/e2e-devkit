@@ -20,6 +20,9 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- `history_comfort` of `proposal_score` with `version: v2` filters accelerations over 8 steps and
+  jerks over 15, as NAVSIM v2 does, instead of over the whole window. Short hard brakes that the long
+  window hid now fail it. `version: v1` is unchanged.
 
 ## 0.4.0 - 2026-12-23
 

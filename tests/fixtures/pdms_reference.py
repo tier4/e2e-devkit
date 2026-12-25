@@ -207,51 +207,51 @@ def _extract_ego_yaw_rate(
 
 
 def ego_is_comfortable(
-    states: npt.NDArray[np.float64], time_point_s: npt.NDArray[np.float64]
+    states: npt.NDArray[np.float64], time_point_s: npt.NDArray[np.float64], version: str
 ) -> npt.NDArray[np.bool_]:
-    """pdm_comfort_metrics.py::ego_is_comfortable (verbatim; vehicle params dropped).
+    """pdm_comfort_metrics.py::ego_is_comfortable of NavSim v1.1 or v2 (vehicle params dropped).
 
     ``states`` is ``[n_batch, n_time, STATE_SIZE]``; returns ``[n_batch, 6]``.
 
-    Every ``_compute_*`` in the upstream file passes ``window_length=n_time``.
-    The four accel/jerk metrics act on it: without it they would use the
-    ``_extract_*`` defaults (8 for the accel smoother, 15 for the derivative)
-    instead of the full window, which changes the lon_accel and lon_jerk results.
-    ``_extract_ego_yaw_rate`` never forwards it, so yaw runs at the
-    ``_approximate_derivatives`` default of 5 either way; it is passed here only
-    to keep the six call sites verbatim.
+    In v1.1 every ``_compute_*`` passes ``window_length=n_time``, and the four accel/jerk metrics
+    act on it. In v2 none does, so they use the ``_extract_*`` defaults: 8 for the accel smoother,
+    15 for the derivative. ``_extract_ego_yaw_rate`` never forwards it, so yaw runs at the
+    ``_approximate_derivatives`` default of 5 either way; it is passed here only to keep the six
+    call sites verbatim. v2 also moves the accelerations to the box centre first, which its caller
+    leaves out.
     """
     n_batch, n_time, n_states = states.shape
     assert n_time == len(time_point_s)
     assert n_states == STATE_SIZE
+    window = {"window_length": n_time} if version == "v1" else {}
     metric_functions = [
         lambda s, t: _within_bound(
-            _extract_ego_acceleration(s, "x", window_length=n_time),
+            _extract_ego_acceleration(s, "x", **window),
             min_bound=MIN_LON_ACCEL,
             max_bound=MAX_LON_ACCEL,
         ),
         lambda s, t: _within_bound(
-            _extract_ego_acceleration(s, "y", window_length=n_time),
+            _extract_ego_acceleration(s, "y", **window),
             min_bound=-MAX_ABS_LAT_ACCEL,
             max_bound=MAX_ABS_LAT_ACCEL,
         ),
         lambda s, t: _within_bound(
-            _extract_ego_jerk(s, "magnitude", t, window_length=n_time),
+            _extract_ego_jerk(s, "magnitude", t, **window),
             min_bound=-MAX_ABS_MAG_JERK,
             max_bound=MAX_ABS_MAG_JERK,
         ),
         lambda s, t: _within_bound(
-            _extract_ego_jerk(s, "x", t, window_length=n_time),
+            _extract_ego_jerk(s, "x", t, **window),
             min_bound=-MAX_ABS_LON_JERK,
             max_bound=MAX_ABS_LON_JERK,
         ),
         lambda s, t: _within_bound(
-            _extract_ego_yaw_rate(s, t, deriv_order=2, poly_order=3, window_length=n_time),
+            _extract_ego_yaw_rate(s, t, deriv_order=2, poly_order=3, **window),
             min_bound=-MAX_ABS_YAW_ACCEL,
             max_bound=MAX_ABS_YAW_ACCEL,
         ),
         lambda s, t: _within_bound(
-            _extract_ego_yaw_rate(s, t, window_length=n_time),
+            _extract_ego_yaw_rate(s, t, **window),
             min_bound=-MAX_ABS_YAW_RATE,
             max_bound=MAX_ABS_YAW_RATE,
         ),

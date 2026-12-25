@@ -50,8 +50,13 @@ def _within_bound(metric: torch.Tensor, min_bound: float, max_bound: float) -> t
 def ego_is_comfortable_torch(
     states: torch.Tensor,  # [N, T, 11] simulated ego states
     time_steps_s: torch.Tensor,  # [T]
+    version: str,  # "v1" or "v2": whose filter windows apply
 ) -> torch.Tensor:  # [N, 6] bool, column order as the reference
-    """Faithful port of ``ego_is_comfortable`` over a tensor batch."""
+    """Port of ``ego_is_comfortable`` over a tensor batch, with the filter windows of NavSim v1.1 or v2.
+
+    v1.1 smooths the accelerations and differentiates them over all ``T`` rows, v2 over 8 and 15 rows.
+    v2 also moves the accelerations to the box centre first; here both versions read the rear axle's.
+    """
 
     # ``[-2]`` rather than ``[1]``: every helper below is written against the
     # trailing axes, so the only thing tying this kernel to a rank-3 input was
@@ -59,29 +64,30 @@ def ego_is_comfortable_torch(
     # ``[B, N, T, 11]`` -- one call for a whole batch of windows instead of one
     # per window -- with the same arithmetic on the same axes.
     n_time = states.shape[-2]
+    accel_window, jerk_window = (n_time, n_time) if version == "v1" else (8, 15)
     delta = float(torch.diff(time_steps_s).double().mean())
 
     accel_x = states[..., StateIndex.ACCELERATION_X]
     accel_y = states[..., StateIndex.ACCELERATION_Y]
     accel_magnitude = torch.hypot(accel_x, accel_y)
 
-    # (1) longitudinal acceleration: smoothed at the full window.
-    lon_accel = _round8(savgol(accel_x, n_time, poly_order=2))
+    # (1) longitudinal acceleration.
+    lon_accel = _round8(savgol(accel_x, accel_window, poly_order=2))
     lon_accel_ok = _within_bound(lon_accel, MIN_LON_ACCEL, MAX_LON_ACCEL)
 
     # (2) lateral acceleration.
-    lat_accel = _round8(savgol(accel_y, n_time, poly_order=2))
+    lat_accel = _round8(savgol(accel_y, accel_window, poly_order=2))
     lat_accel_ok = _within_bound(lat_accel, -MAX_ABS_LAT_ACCEL, MAX_ABS_LAT_ACCEL)
 
     # (3) magnitude jerk: acceleration pre-smoothed at window 8 (reference
-    # default), then the full-window first derivative.
+    # default), then the first derivative.
     smoothed_magnitude = _round8(savgol(accel_magnitude, 8, poly_order=2))
-    jerk = _round8(savgol(smoothed_magnitude, n_time, poly_order=2, deriv_order=1, delta=delta))
+    jerk = _round8(savgol(smoothed_magnitude, jerk_window, poly_order=2, deriv_order=1, delta=delta))
     jerk_ok = _within_bound(jerk, -MAX_ABS_MAG_JERK, MAX_ABS_MAG_JERK)
 
     # (4) longitudinal jerk.
     smoothed_x = _round8(savgol(accel_x, 8, poly_order=2))
-    lon_jerk = _round8(savgol(smoothed_x, n_time, poly_order=2, deriv_order=1, delta=delta))
+    lon_jerk = _round8(savgol(smoothed_x, jerk_window, poly_order=2, deriv_order=1, delta=delta))
     lon_jerk_ok = _within_bound(lon_jerk, -MAX_ABS_LON_JERK, MAX_ABS_LON_JERK)
 
     # (5) yaw acceleration and (6) yaw rate: the reference drops the caller's
