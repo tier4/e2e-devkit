@@ -20,6 +20,7 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- `row_plans` accepts poses as a tensor on a GPU or with gradients, as `batch_plans` does.
 
 ## 0.4.0 - 2026-12-23
 

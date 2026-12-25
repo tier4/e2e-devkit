@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+import torch
 from t4scene import (
     OutputProducer,
     PlanningOutput,
@@ -108,11 +109,15 @@ def test_batch_plans_key_plans_as_the_scene_windows_are(tmp_path):
 
     # The anchor a window carries is the one a data-list row is converted to.
     by_key = plan_index(row_plans(listing, rows, poses, interval_s=0.1))
+    # A tensor as a model's validation step has it, still on the graph.
+    tensor = torch.from_numpy(poses).requires_grad_()
+    by_tensor = plan_index(row_plans(listing, rows, tensor, interval_s=0.1))
     flat = {(window, anchor): plan for window, at in plans.items() for anchor, plan in at.items()}
     assert set(flat) == {plan_key(window) for window in windows}
     for (window, anchor), plan in flat.items():
         plan.validate()
         np.testing.assert_array_equal(plan.poses, by_key[window][anchor].poses)
+        np.testing.assert_array_equal(plan.poses, by_tensor[window][anchor].poses)
 
 
 def test_batch_plans_resample_a_slower_model_onto_the_scene_grid():
