@@ -11,6 +11,10 @@ What users of the devkit will notice in each release, newest first.
   and BLAS library in it follows it.
 - `evaluate-closed-loop` gives a driver that implements `BindsMapResources` the dataset's stored
   Lanelet2 OSM, as `evaluate-scene-open-loop` already did.
+- In closed loop, an ego that starts within `goal_reach_m` of its goal, such as one that waits at a
+  light for the whole row, now ends there only once the last recorded frame is served, in the
+  `reproducer` mode as in the `replayer` mode. Such a row used to end as `goal`, and pass, before its
+  first tick. Its results are not comparable with earlier versions; other rows are unchanged.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions
