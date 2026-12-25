@@ -17,6 +17,7 @@ from t4scene import PlanningOutput, T4Scene
 from t4scene.requirements import SceneRequirements
 
 from e2e_devkit.common.timestamps import ns_to_s
+from e2e_devkit.data.scene_boxes import row_values
 from e2e_devkit.data.scene_times import scene_step_ns
 from e2e_devkit.data.window_id import plan_key
 from e2e_devkit.drivers.contract import (
@@ -50,6 +51,7 @@ class ConstantVelocityAdapter(PlannerDataAdapter):
             or ego.velocities is None
             or ego.available is not None
             and not np.asarray(ego.available)[scene.current_index]
+            or row_values(ego.velocities)[1][scene.current_index]
         ):
             raise ValueError("the constant-velocity baseline needs the ego velocity at the anchor")
         return {

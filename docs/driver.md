@@ -39,7 +39,8 @@ plans = driver.drive_batch(scenes)
 
 [`constant_velocity_driver`](../e2e_devkit/drivers/constant_velocity.py) is a `Planner` with
 its adapter, built from a factory spec like any other Driver. It is the floor a score is read
-against: it extrapolates the anchor's ego velocity and uses no map and no sensors.
+against: it extrapolates the anchor's ego velocity and uses no map and no sensors. A Scene whose
+ego velocity at the anchor is unknown fails, instead of getting a plan that stands still.
 
 ```yaml
 driver:
