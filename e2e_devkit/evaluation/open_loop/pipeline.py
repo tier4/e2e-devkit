@@ -160,7 +160,7 @@ class ScenePrefetcher:
             frozenset()
         )  # the Driver's requested fields, set once it is built
         self.source: Any = None
-        self.policy: Callable[[SceneMetadata], CaseOptions] | None = None
+        self.policy: Callable[[SceneMetadata], CaseOptions] = lambda _: CaseOptions()
         self.span_policy: Callable[[SceneMetadata, int], float | None] | None = None
         self.reader = ThreadPoolExecutor(1, thread_name_prefix="scene-reader")
         self.map_workers = map_workers
@@ -212,10 +212,8 @@ class ScenePrefetcher:
             self._map_pool.shutdown(wait=True, cancel_futures=True)
         self.source.close()
 
-    def _options(
-        self, sample_metadata: SceneMetadata
-    ) -> tuple[tuple[str, ...], dict[str, str | None]]:
-        options = self.policy(sample_metadata) if self.policy is not None else CaseOptions()
+    def _options(self, options: CaseOptions) -> tuple[tuple[str, ...], dict[str, str | None]]:
+        """The evaluators and the output name that a policy chose; an invalid choice raises."""
         if not isinstance(options, CaseOptions):
             raise TypeError("case_policy must return CaseOptions")
         # Recording-only jobs still use the display name, but select no metrics.
@@ -247,11 +245,16 @@ class ScenePrefetcher:
                 continue
             if selected is not None:
                 info.update(metadata(selected))
-                names, reporting = self._options(selected)
-                info.update(reporting)
                 if self.config.tag_groups:
-                    # Known before the read, so a case whose read fails is still grouped.
+                    # Known before the read, so a case whose policy or read fails is still grouped.
                     info["groups"] = tag_groups(selected, self.config.tag_groups)
+                try:
+                    options = self.policy(selected)
+                except Exception as error:
+                    loaded.append((None, info, names, f"{type(error).__name__}: {error}"))
+                    continue
+                names, reporting = self._options(options)
+                info.update(reporting)
             fields = self.driver_fields.union(
                 self.history_fields, *(self.fields[name] for name in names)
             )
@@ -268,11 +271,18 @@ class ScenePrefetcher:
             if selected is not None and scene.scene_metadata != selected:
                 raise ValueError("Source sample_metadata differs from Scene metadata")
             info.update(metadata(scene.scene_metadata))
+            if self.config.tag_groups:
+                info["groups"] = tag_groups(scene.scene_metadata, self.config.tag_groups)
             info["frame_time_ns"] = int(scene.timestamps_ns[scene.current_index])
             if scene.frame_indices is not None:
                 info["frame_index"] = int(scene.frame_indices[scene.current_index])
             if selected is None:
-                names, reporting = self._options(scene.scene_metadata)
+                try:
+                    options = self.policy(scene.scene_metadata)
+                except Exception as error:
+                    loaded.append((None, info, names, f"{type(error).__name__}: {error}"))
+                    continue
+                names, reporting = self._options(options)
                 info.update(reporting)
             if self.span_policy is not None:
                 try:
@@ -284,8 +294,6 @@ class ScenePrefetcher:
                     continue
                 if span is not None:
                     info["span_s"] = span
-            if self.config.tag_groups:
-                info["groups"] = tag_groups(scene.scene_metadata, self.config.tag_groups)
             case = OpenLoopCase(
                 case_id=str(info["case_id"]),
                 scene=scene,

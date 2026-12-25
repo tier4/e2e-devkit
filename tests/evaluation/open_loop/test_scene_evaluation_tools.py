@@ -2206,7 +2206,14 @@ def test_caller_policy_selects_evaluators_names_and_groups(tmp_path, monkeypatch
 
 
 def span_policy_run(
-    tmp_path, monkeypatch, span_policy, case_policy=None, count=1, recording="none"
+    tmp_path,
+    monkeypatch,
+    span_policy,
+    case_policy=None,
+    count=1,
+    recording="none",
+    with_metadata=False,
+    tag_groups=(),
 ):
     """Run `count` copies of one Scene through the Scene job with `span_policy` (and `case_policy`)."""
     from e2e_devkit.evaluation.open_loop import job
@@ -2224,6 +2231,9 @@ def span_policy_run(
         def close(self):
             pass
 
+    if with_metadata:
+        Source.sample_metadata = lambda self, index: items[index].scene_metadata
+
     def build(spec, **kwargs):
         if spec.get("factory") == "project:span":
             return span_policy
@@ -2237,6 +2247,7 @@ def span_policy_run(
         driver={},
         span_policy={"factory": "project:span"},
         case_policy=None if case_policy is None else {"factory": "project:case"},
+        tag_groups=tag_groups,
         recording=recording,
         output=str(tmp_path),
         evaluators={"departure": {"type": "departure"}},
@@ -2277,6 +2288,31 @@ def test_a_span_policy_value_that_is_not_a_positive_number_is_that_case_s_error(
         count=2,
     )
     assert report["errors"] == 1 and report["completed"] == 2
+
+
+@pytest.mark.parametrize("with_metadata", [False, True])
+def test_a_case_policy_that_raises_is_that_case_s_error(tmp_path, monkeypatch, with_metadata):
+    """A sample that the case policy cannot classify fails alone and still counts in its groups."""
+    from e2e_devkit.evaluation.open_loop.policy import CaseOptions
+
+    def choose(sample):
+        if sample.scene_id == "sample-0":
+            raise KeyError("test_kind")
+        return CaseOptions()
+
+    report, records = span_policy_run(
+        tmp_path,
+        monkeypatch,
+        lambda sample, stamp: None,
+        case_policy=choose,
+        count=2,
+        with_metadata=with_metadata,
+        tag_groups=("weather",),
+    )
+    assert report["errors"] == 1 and report["completed"] == 2
+    assert "test_kind" in records["sample-0"]["errors"]["source"]
+    assert "departure" in records["sample-1"]["evaluators"]
+    assert report["group_counts"]["weather:none"]["errors"] == 1
 
 
 def test_the_configuration_fingerprint_ignores_rank_topology_only():
