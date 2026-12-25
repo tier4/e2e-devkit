@@ -7,7 +7,8 @@ What users of the devkit will notice in each release, newest first.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions
-  are not comparable.
+  are not comparable. It has the Autoware packages' default parameters: use `autoware_control` to
+  simulate a specific vehicle.
 - `proposal_score` starts its simulation at the ego's speed between its last two poses, not at the
   Scene's recorded velocity. That velocity can lag the poses, which could lower extended comfort
   whichever planner was scored. PDMS and EPDMS change where the two speeds differ: results from

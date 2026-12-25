@@ -45,13 +45,15 @@ goes, conventions, tests, and the commands to run. Read "Where code goes" before
   breaking change, as in `feat(sim)!: ...`.
 - If users will notice the change, add a line to [CHANGELOG.md](CHANGELOG.md) under "Unreleased".
 - Say what changed, why, and how you checked it. List anything you could not run, such as GPU tests.
-- If a metric or simulator result can change, show the values before and after.
+- If a metric or simulator result can change, show the values before and after on public or generated
+  data. Never post results from private data, not even a score difference.
 - The `ci` check must pass. [CI and releases](docs/ci.md) explains what it runs.
 
 You are responsible for everything you submit, including code written with an AI tool: read it, run
 it, and be ready to explain it.
 
-Never attach recordings, camera images or maps that you may not publish.
+This repository is public. Never post recordings, camera images, maps or results that you may not
+publish. [AGENTS.md](AGENTS.md#public-repository-keep-private-data-out) lists what to keep out.
 
 ## Licence
 
