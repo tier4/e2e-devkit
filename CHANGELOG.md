@@ -6,7 +6,8 @@ What users of the devkit will notice in each release, newest first.
 
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
-  the thread count of the `autoware_control` controllers, is still the rank's equal share.
+  the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a rank also starts with `OMP_NUM_THREADS`
+  set to that share, unless you set it yourself; every OpenMP and BLAS library in it follows it.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions

@@ -268,11 +268,13 @@ class LocalDistributedLauncher:
         # fork and exec, which can deadlock in a threaded parent.
         inherited = os.sched_getaffinity(0)
         try:
+            # Before pinning: the shares are of the CPUs this process may use, not of the rank's.
+            environment = {**os.environ, **self._environment(rank)}
             os.sched_setaffinity(0, cpus)
             with log_path.open("w", encoding="utf-8") as log:
                 returncode = subprocess.run(
                     list(command),
-                    env={**os.environ, **self._environment(rank)},
+                    env=environment,
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     check=False,
