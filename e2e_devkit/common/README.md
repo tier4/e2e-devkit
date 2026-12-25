@@ -26,8 +26,8 @@ context; `published_mode()` respects the process umask. `read_config()` reads a 
 object strictly; `read_mapping()` and
 `read_csv_rows()` treat unreadable artifacts as absent. `portable_value()` converts
 values tolerantly to JSON data, whereas `json_value()` rejects unsupported values
-and can require finite numbers. `fingerprint()` hashes a stable configuration
-representation.
+and can require finite numbers. `fingerprint()` hashes a value's canonical JSON,
+and refuses a value that has none, such as a set.
 
 [provenance.py](provenance.py) records how artifacts were produced:
 `devkit_revision()` identifies the checkout, `devkit_stamp()` is its commit, dirty flag and version, `refuse_dirty_tree()` enforces a clean
