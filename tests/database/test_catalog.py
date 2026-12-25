@@ -159,6 +159,19 @@ class TestBuildStaging:
         assert not list(catalog.parent.glob(".catalog.staging.*"))
 
 
+def test_refresh_refuses_a_dirty_devkit_tree_as_build_does(mutable_catalog, capsys, monkeypatch):
+    from e2e_devkit.cli import main
+    from e2e_devkit.common import provenance
+
+    monkeypatch.delenv(provenance.ALLOW_DIRTY_ENV, raising=False)
+    monkeypatch.setattr(provenance, "devkit_revision", lambda: {"commit": "abc", "dirty": True})
+    published = resolve(mutable_catalog)
+    argv = ["database", "catalog", "refresh", "--catalog", str(mutable_catalog), "--workers", "1"]
+    assert main(argv) == 2
+    assert "dirty working tree" in capsys.readouterr().err
+    assert resolve(mutable_catalog) == published
+
+
 class TestPruning:
     """The one job here that can break a run that was working."""
 

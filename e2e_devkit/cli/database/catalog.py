@@ -98,6 +98,7 @@ def _refresh(args: argparse.Namespace) -> int:
     from e2e_devkit.database.catalog.build import build
     from e2e_devkit.database.catalog.publish import read_manifest, resolve
 
+    _refuse_dirty(f"the catalog at {args.catalog}")
     previous = read_manifest(resolve(args.catalog))
     manifest = build(
         Path(previous["root"]),
