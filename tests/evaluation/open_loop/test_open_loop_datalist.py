@@ -1,7 +1,6 @@
 """End-to-end checks for the official open-loop list source."""
 
 import json
-import os
 import shutil
 
 import numpy as np
@@ -314,9 +313,7 @@ def test_a_storage_root_repointed_between_two_opens_gives_two_snapshots(tmp_path
     v2 = tmp_path / "v2"
     shutil.copytree(v1, v2)
     for payload in v2.glob("**/*.pb"):
-        # A rewrite can land on the same coarse clock tick as the copy; move the mtime itself.
-        stat = payload.stat()
-        os.utime(payload, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+        payload.write_bytes(payload.read_bytes() + b"\0")
     (tmp_path / "view").mkdir()
     spec = json.loads(index.read_text())
     spec["storage_root"] = "link"
@@ -336,9 +333,7 @@ def test_a_storage_root_repointed_between_two_opens_gives_two_snapshots(tmp_path
 
 
 def test_touching_an_unselected_index_entry_keeps_the_snapshot(tmp_path):
-    """Only the windows the cases select are stat-ed; one of them touched still changes it."""
-    import os
-
+    """Only the windows the cases select are stat-ed; one of them grown still changes it."""
     data = tmp_path / "data"
     writer = SceneDatasetWriter(data, profile={"mode": "window", "grid": {"interval_ns": 1}})
     for name in ("one", "two", "three"):
@@ -363,7 +358,7 @@ def test_touching_an_unselected_index_entry_keeps_the_snapshot(tmp_path):
             selection.close()
 
     before = snapshot()
-    os.utime(paths["three"], ns=(1, 1))
+    paths["three"].write_bytes(paths["three"].read_bytes() + b"\0")
     assert snapshot() == before
-    os.utime(paths["two"], ns=(1, 1))
+    paths["two"].write_bytes(paths["two"].read_bytes() + b"\0")
     assert snapshot() != before

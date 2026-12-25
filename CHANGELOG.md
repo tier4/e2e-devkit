@@ -20,6 +20,10 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- A copy of a dataset (`cp -r`, a sync, a download) now has the same identity as the original: file
+  modification times are no longer part of it. Identities that earlier versions recorded no longer
+  match, so a recorded evaluation made before refuses its reference source, and results judged before
+  refuse their execution datasets; record or judge them again.
 
 ## 0.4.0 - 2026-12-23
 
