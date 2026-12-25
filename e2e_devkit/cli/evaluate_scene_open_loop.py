@@ -36,7 +36,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--action",
         choices=("all", "merge"),
         default="all",
-        help="all: infer and score (default); merge: aggregate existing rank results",
+        help="all: infer and score, and merge the results unless this is one rank of several"
+        " (default); merge: aggregate existing rank results",
     )
     add_run_options(parser)
 
@@ -52,7 +53,11 @@ def run(args: argparse.Namespace) -> int:
         )
     info = rank_of(args)
     raw.update(rank=info.rank, world_size=info.world_size)
-    print_json(_run(raw, args.action))
+    if args.action == "all":
+        _run(raw, "all")
+        if not info.alone:
+            return 0  # the launcher, or `--action merge`, merges the ranks
+    print_json(_run(raw, "merge"))
     return 0
 
 
