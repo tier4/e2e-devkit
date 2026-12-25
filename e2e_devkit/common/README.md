@@ -47,7 +47,7 @@ CPU).
 [launch.py](launch.py) is how a run is split: `RankInfo.from_environment()` reads the
 `RANK`, `WORLD_SIZE` and `LOCAL_RANK` a launcher set; `shard()` is the one sharding rule
 (contiguous shares, whole groups when a `group` key is given); `LocalDistributedLauncher` runs
-one process per rank, giving each its GPU through `CUDA_VISIBLE_DEVICES` and pinning it to its own share of the allowed CPUs, pooled with the ranks on the same GPU (`rank_cpus`; `usable_cpus()` stays the rank's equal share of them)
+one process per rank, giving each its GPU through `CUDA_VISIBLE_DEVICES` and pinning it to its own share of the allowed CPUs, pooled with the ranks on the same GPU (`rank_cpus`; `usable_cpus()` stays the rank's equal share of them, `burst_cpus()` is all of them)
 (`devices.resolve_device` is the only consumer of the device); `write_rank_record()` and
 `read_rank_records()` are the contract every merge starts from (format, version, complete world
 size, one run fingerprint, one devkit). [parallel.py](parallel.py) has `usable_cpus()` and `process_pool()`

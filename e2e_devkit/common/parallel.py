@@ -24,6 +24,17 @@ def usable_cpus() -> int:
     return max(1, len(os.sched_getaffinity(0)) // sharing)
 
 
+def burst_cpus() -> int:
+    """The number of threads for a short burst of work between waits for the GPU, at least 1.
+
+    Ranks that `LocalDistributedLauncher` put on one GPU take turns on it, so one of them may use
+    the CPUs of all while the others wait. Every other process gets its `usable_cpus()`.
+    """
+    if RANKS_SHARING_CPUS in os.environ:
+        return len(os.sched_getaffinity(0))
+    return usable_cpus()
+
+
 def worker_init() -> None:
     """One CPU thread per worker process: the pool is the parallelism."""
     import torch

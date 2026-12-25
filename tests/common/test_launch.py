@@ -119,9 +119,9 @@ def test_a_rank_sizes_its_threads_from_its_own_share(tmp_path: Path, monkeypatch
     monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
     monkeypatch.delenv("LOCAL_WORLD_SIZE", raising=False)
     code = (
-        "import os, pathlib, sys, torch; from e2e_devkit.common.parallel import usable_cpus;"
+        "import os, pathlib, sys, torch; from e2e_devkit.common.parallel import burst_cpus, usable_cpus;"
         "pathlib.Path(sys.argv[1] + os.environ['RANK']).write_text("
-        "f'{usable_cpus()} {torch.get_num_threads()}')"
+        "f'{usable_cpus()} {torch.get_num_threads()} {burst_cpus()}')"
     )
     result = LocalDistributedLauncher(tmp_path / "run", world_size=2, devices=devices).run(
         [sys.executable, "-c", code, str(tmp_path / "seen")]
@@ -129,8 +129,9 @@ def test_a_rank_sizes_its_threads_from_its_own_share(tmp_path: Path, monkeypatch
     assert result.status == "completed"
     share = len(os.sched_getaffinity(0)) // 2
     for rank in range(2):
-        usable, threads = map(int, (tmp_path / f"seen{rank}").read_text().split())
+        usable, threads, burst = map(int, (tmp_path / f"seen{rank}").read_text().split())
         assert usable in (share, share + 1) and threads <= usable
+        assert burst == (len(os.sched_getaffinity(0)) if devices == ["0", "0"] else usable)
 
 
 @pytest.mark.skipif(len(os.sched_getaffinity(0)) < 2, reason="needs two CPUs to split")
