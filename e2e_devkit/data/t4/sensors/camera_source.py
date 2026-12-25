@@ -55,7 +55,8 @@ class CameraSource(ABC):
         self.height, self.width = int(image_size_hw[0]), int(image_size_hw[1])
 
     def _resized(self, image: Any) -> npt.NDArray[np.uint8]:
-        """``convert("RGB")``, then Pillow's default ``resize((W, H))``, for every storage."""
+        """``convert("RGB")``, then Pillow's default ``resize((W, H))``: JPEG directories and the
+        ``pil`` mp4 mode (the other modes resize while they decode, :class:`Mp4VideoSource`)."""
         if image.mode != "RGB":
             image = image.convert("RGB")
         return np.asarray(image.resize((self.width, self.height)), np.uint8)
@@ -121,13 +122,10 @@ class JpegDirectorySource(CameraSource):
         for digits in (5, 4):
             if (directory / f"{0:0{digits}d}.jpg").is_file():
                 return digits
-        try:
-            for entry in directory.iterdir():
-                stem = entry.name[:-4]
-                if entry.name.lower().endswith(".jpg") and stem.isdigit():
-                    return len(stem)
-        except OSError:
-            pass
+        for entry in directory.iterdir():
+            stem = entry.name[:-4]
+            if entry.name.lower().endswith(".jpg") and stem.isdigit():
+                return len(stem)
         return 5
 
     def path_for(self, frame_index: int) -> Optional[Path]:
@@ -570,11 +568,13 @@ def open_camera_source(
     # that cannot be decoded or that nothing maps to scene frames, or a channel
     # the scene never exported.
     if video.is_file():
-        missing = (
-            f"{COMPRESSION_MANIFEST} does not map its frames"
-            if _video_readable()
-            else "reading it needs the 'video' extra (e2e-devkit[video])"
-        )
+        missing = "reading it needs the 'video' extra (e2e-devkit[video])"
+        if _video_readable():
+            try:
+                json.loads((scene_dir / COMPRESSION_MANIFEST).read_bytes())
+                missing = f"{COMPRESSION_MANIFEST} does not map its frames"
+            except (OSError, ValueError) as error:
+                missing = f"{COMPRESSION_MANIFEST} cannot be read ({error})"
         raise CameraSourceError(f"{scene_dir}: camera {name!r} is stored as video, but {missing}.")
     raise CameraSourceError(
         f"{scene_dir}: camera {name!r} has no frames on disk. "

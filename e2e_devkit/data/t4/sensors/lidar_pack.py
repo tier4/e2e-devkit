@@ -62,7 +62,7 @@ class T4LidarPackReader:
         self._fd = os.open(self.path, os.O_RDONLY)
         self._dctx = self._make_dctx()
         size = self.path.stat().st_size
-        trailer = os.pread(self._fd, 24, size - 24)
+        trailer = os.pread(self._fd, 24, max(size - 24, 0))
         if len(trailer) != 24 or trailer[16:] != PACK_MAGIC:
             self.close()
             raise ValueError(f"{self.path}: not a T4 LiDAR pack")
