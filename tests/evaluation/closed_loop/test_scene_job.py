@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import replace
+from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -414,6 +415,67 @@ def _rank_config(listing):
         "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
         "simulator": {"replan_steps": 1, "goal_reach_m": 0.5, "episode_s": 0.4},
     }
+
+
+def test_a_stopped_rank_keeps_its_finished_batches_but_does_not_merge(tmp_path, monkeypatch):
+    pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
+    from e2e_devkit.evaluation.closed_loop import job
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing, run = tmp_path / "list.json", tmp_path / "run"
+    closed_loop_listing(tmp_path, 5).write(listing)
+    config = _rank_config(listing)
+    config["input"]["batch_size"] = 2
+    config["mining"] = {"credit_gap_ticks": 1, "credit_width_ticks": 1}
+    source, rules = job.build_job(config, "cpu")
+    job.run_rank(source, rules, run, 0, 1)
+    names = ("segments_0.jsonl", "tdigests_0.jsonl", "mined_0.jsonl")
+    complete = [(run / name).read_text().splitlines() for name in names]
+
+    # The second run in the directory stops after two of its three batches.
+    batches = source.batches
+
+    def stopped(*args):
+        yield from islice(batches(*args), 2)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(source, "batches", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        job.run_rank(source, rules, run, 0, 1)
+    assert [len(lines) for lines in complete] == [5, 5, 5]
+    assert [(run / name).read_text().splitlines() for name in names] == [
+        lines[:4] for lines in complete
+    ]
+    assert not (run / "failures_0.csv").exists()
+    with pytest.raises(FileNotFoundError, match="rank_0.json"):
+        job.merge_ranks([run], run)
+
+
+def test_merged_rows_follow_the_list_whatever_the_batches(tmp_path):
+    """Batches group the rows by map; the report keeps the order of the data list."""
+    pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
+    from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
+    from tests.fixtures.datalist import identified
+    from tests.fixtures.scene import window_manifest
+
+    root, listing = tmp_path / "root", tmp_path / "list.json"
+    scenes = [
+        make_scene(root, name=f"scene-{i:03d}").relative_to(root).as_posix() for i in range(2)
+    ]
+    rows = [(scene, frame) for frame in (31, 32) for scene in scenes]
+    identified(root, rows, manifest=window_manifest(2, 1)).write(listing)
+    mining = {"credit_gap_ticks": 1, "credit_width_ticks": 1}
+    source, rules = build_job(_rank_config(listing) | {"mining": mining}, "cpu")
+    run_rank(source, rules, tmp_path / "rank0", 0, 1)
+    merge_ranks([tmp_path / "rank0"], tmp_path / "merged")
+
+    def routes(path):
+        return [json.loads(line)["route"] for line in path.read_text().splitlines()]
+
+    listed = [route for _, route in source.assigned(0, 1)]
+    assert routes(tmp_path / "rank0/segments_0.jsonl") == [listed[i] for i in (0, 2, 1, 3)]
+    for name in ("segments.jsonl", "tdigests.jsonl", "mined.jsonl"):
+        assert routes(tmp_path / "merged" / name) == listed
 
 
 def test_ranks_that_sharded_different_lists_do_not_merge(tmp_path):

@@ -12,7 +12,7 @@ driver:
   kwargs: {}
   identity:
     model_revision: null
-    artifacts: {}  # name: /path/to/checkpoint; resume compares content hashes.
+    artifacts: {}  # name: /path/to/checkpoint; its content hash is part of the run's identity.
     preprocessing: {version: your_public_scene_preprocessing_v1}
     sampling: null  # For stochastic models: {seed: 0, policy: your_sampling_policy_v1}.
 # The sensors read are the ones the Driver's adapter declares (its `sensors` property); the job

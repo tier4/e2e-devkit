@@ -11,6 +11,9 @@ What users of the devkit will notice in each release, newest first.
   and BLAS library in it follows it.
 - `evaluate-closed-loop` gives a driver that implements `BindsMapResources` the dataset's stored
   Lanelet2 OSM, as `evaluate-scene-open-loop` already did.
+- `evaluate-closed-loop` writes a rank's rows, clearance digests and mining records after every batch
+  instead of after the last one. A run that stops early leaves the rows it judged in
+  `segments_<rank>.jsonl`; it still has to run again to get a report.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions

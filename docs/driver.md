@@ -314,7 +314,7 @@ Per run directory:
 
 | File | Content |
 |---|---|
-| `segments.jsonl` | One row per rollout: route identity, termination, route completion, deviations, the `object` (clearance, near misses), `contact`, `road_border`, `red_light_violation` and `strong_brake` event blocks, `comfort`, `gt_speed`, `turn_indicator`, `reproducer`, `perception_mode`, `passed` and `group` (`driver`). Under several ranks, `segments_<rank>.jsonl` hold each rank's rows. |
+| `segments.jsonl` | One row per rollout: route identity, termination, route completion, deviations, the `object` (clearance, near misses), `contact`, `road_border`, `red_light_violation` and `strong_brake` event blocks, `comfort`, `gt_speed`, `turn_indicator`, `reproducer`, `perception_mode`, `passed` and `group` (`driver`). A rank adds its own rows to `segments_<rank>.jsonl` after every batch, so a run that stops early leaves the rows it judged there. It cannot be resumed, and only complete ranks are merged. |
 | `tdigests.jsonl` | Each route's object and road-border clearance t-digests. |
 | `failures.csv` | The rows that could not be rolled out, with the error. |
 | `summary.json` | `groups`: each group's pooled metrics and pass counts; `all`: their totals and the pass rate. |
@@ -459,9 +459,8 @@ Identity metadata does not change a model's random-number generator.
 Scene predictions persist their original inference identity, including failure
 markers. Score-only reload reads this saved identity without initializing the
 model or reading its checkpoints. Rank merges reject conflicting
-recorded identities. Replay resume includes the content identity in its
-configuration fingerprint, so replacing weights at the same path triggers a new
-rollout. These checks identify configured inputs; they do not assert numerical
+recorded identities, so ranks that read different weights at the same path do not
+merge. These checks identify configured inputs; they do not assert numerical
 equivalence across runtimes or hardware.
 
 ## Component boundaries
