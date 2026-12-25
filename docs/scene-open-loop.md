@@ -586,7 +586,7 @@ selects all configured evaluators; an empty list or an unknown name is rejected.
 Every record belongs to `all` and to the groups `tag_groups` gives it (above), counted once. The
 span a sample is judged over (`span_policy`, below; seconds, positive) is the time after the anchor, such as
 the span its case was selected for: every behavior evaluator then judges it over
-that instead of its own horizon. The span, rounded to whole steps of the Scene's interval, replaces the horizon before
+that instead of its own horizon. The span, rounded to whole steps of the Scene's interval (the nearest, half to even), replaces the horizon before
 anything is cut to it: the prediction must cover the span (not the horizon), and it and
 the recorded future are taken over the span, and the runner checks that the Scene
 records the future over the span (not the horizon). `object_avoidance` judges the
