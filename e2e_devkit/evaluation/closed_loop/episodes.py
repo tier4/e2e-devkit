@@ -109,6 +109,9 @@ def episode_rows(
                 store.close()
         indices, digest = frames[scene]
         frame = int(indices[int(start)])
+        if start and int(indices[int(start) - 1]) == frame:
+            # Its own sweep is missing, so the row repeats a frame: the row number tells them apart.
+            suffix += f"~r{start}"
         rows.extend(
             EpisodeRow(
                 scene, int(start), frame, digest, end, k, suffix + (f"~p{k}" if many else ""), mode
