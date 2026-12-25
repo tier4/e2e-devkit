@@ -8,3 +8,18 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: weekly
+    # Moves uv.lock only: pyproject.toml has the lowest versions that users may install.
+    versioning-strategy: lockfile-only
+    ignore:
+      # `ci-cpu` pins the CPU build of the release that `torch-default` locks: move both by hand.
+      - dependency-name: torch
+    groups:
+      # A major release gets its own pull request, so that it cannot hold back the others.
+      python:
+        patterns: ["*"]
+        update-types: [minor, patch]
