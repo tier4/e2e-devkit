@@ -17,6 +17,7 @@ from t4scene.protobuf import MapResourceStore
 from t4scene.protobuf import t4_scene_pb2 as pb
 
 from e2e_devkit.common.artifact_io import fingerprint
+from e2e_devkit.common.errors import DevkitError, refusing
 from e2e_devkit.common.validation import require_bool, require_int, require_text
 from e2e_devkit.data.scene_fields import requested_fields
 from e2e_devkit.data.t4.associations import validate_map_associations
@@ -143,7 +144,8 @@ class SceneSource:
         require_bool(validate, "validate")
         self._reanchor = require_bool(reanchor, "reanchor")
         self._index: Optional[bytes] = None
-        content, data_list = self._load_selection(path)
+        with refusing(path):
+            content, data_list = self._load_selection(path)
         index_root = Path() if self.path is None else self.path.parent
         dataset: RangeIndex | None
         if isinstance(data_list, RangeDataList):
@@ -210,7 +212,7 @@ class SceneSource:
         if isinstance(data_list, AnchorDataList) and verify_scenes:
             drift = verify_scene_identity(data_list)
             if drift:
-                raise ValueError(
+                raise DevkitError(
                     "the scenes this index names are no longer the scenes it was built "
                     "from; rebuild it, or pass verify_scenes=False:\n  " + "\n  ".join(drift)
                 )

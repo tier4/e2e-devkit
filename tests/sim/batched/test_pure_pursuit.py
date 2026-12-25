@@ -175,3 +175,5 @@ def test_executor_spec_history_covers_what_the_simulator_and_executor_read() -> 
     assert ExecutorSpec("pure_pursuit").history_frames == 2
     assert ExecutorSpec("placed").history_frames == 4
     assert ExecutorSpec("placed", {"half_window": 7}).history_frames == 7
+    with pytest.raises(ValueError, match="executor 'pure_pursuit': .*'lookahed'"):
+        ExecutorSpec("pure_pursuit", {"lookahed": 1.0})

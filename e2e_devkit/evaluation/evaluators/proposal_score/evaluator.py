@@ -13,6 +13,7 @@ import numpy as np
 from t4scene import PlanningOutput, T4Scene
 from t4scene.requirements import SceneRequirements
 
+from e2e_devkit.common.errors import from_settings
 from e2e_devkit.common.timestamps import FRAME_MATCH_TOLERANCE_NS, s_to_ns
 from e2e_devkit.common.validation import require_int
 from e2e_devkit.evaluation.base.episode_evaluator import (
@@ -83,7 +84,11 @@ class ProposalScoreEvaluator(EpisodeEvaluator):
         """The scorer's settings, as a ``T4NavSimScorerConfig`` or as its keywords."""
         if config is not None and settings:
             raise TypeError("give a config or its settings, not both")
-        self.scorer = T4NavSimScorer(T4NavSimScorerConfig(**settings) if config is None else config)
+        self.scorer = T4NavSimScorer(
+            from_settings(T4NavSimScorerConfig, settings, "proposal_score")
+            if config is None
+            else config
+        )
         self.config = self.scorer.config
 
     @property

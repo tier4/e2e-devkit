@@ -7,6 +7,8 @@ import shutil
 
 import pytest
 
+from e2e_devkit.common.errors import DevkitError
+
 pytest.importorskip("pyarrow", reason="the catalog is Parquet")
 pytest.importorskip("duckdb", reason="the catalog is read with DuckDB")
 
@@ -569,7 +571,7 @@ class TestTheVerdictViewReadsOneGenerationPerScene:
 class TestAMisspeltStoreSaysWhichPath:
     def test_it_names_the_file_rather_than_failing_to_open_something(self, tagged, tmp_path):
         catalog, _ = tagged
-        with pytest.raises(FileNotFoundError, match="nowhere.sqlite"):
+        with pytest.raises(DevkitError, match="nowhere.sqlite"):
             _built(tmp_path, catalog, "--store", str(tmp_path / "nowhere.sqlite"))
 
 

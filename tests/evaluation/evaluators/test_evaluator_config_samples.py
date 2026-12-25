@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from e2e_devkit.cli.options import RUN_KEYS
+from e2e_devkit.common.errors import DevkitError
 from e2e_devkit.evaluation.base.episode_evaluator import EpisodeEvaluator
 from e2e_devkit.evaluation.evaluators.builders import (
     BUILTINS,
@@ -103,7 +104,7 @@ def test_every_episode_evaluator_says_whether_it_takes_a_device_setting():
             if evaluator_class(spec["type"]).takes_device:
                 build_evaluators(settings)
             else:
-                with pytest.raises(TypeError, match="device"):
+                with pytest.raises(DevkitError, match="device"):
                     build_evaluators(settings)
     episodes = [kind for kind in BUILTINS if issubclass(evaluator_class(kind), EpisodeEvaluator)]
     assert {kind for kind in episodes if not evaluator_class(kind).takes_device} == {

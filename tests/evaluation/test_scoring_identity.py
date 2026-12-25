@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import pytest
 
+from e2e_devkit.common.errors import DevkitError
 from e2e_devkit.common.launch import RankInfo, write_rank_record
 from e2e_devkit.evaluation.base.result import EvaluationResult
 from e2e_devkit.evaluation.open_loop import job
@@ -26,9 +27,9 @@ def test_defaults_are_written_out_and_execution_settings_left_out():
     gpu = resolved_settings({"type": "proposal_score", "device": "cuda:1"})
     assert gpu == resolved_settings({"type": "proposal_score"})
     assert "version" in gpu and "device" not in gpu
-    with pytest.raises(TypeError):
+    with pytest.raises(DevkitError):
         resolved_settings({"type": "prediction_error", "no_such_setting": 1})
-    with pytest.raises(TypeError):
+    with pytest.raises(DevkitError):
         resolved_settings({"type": "proposal_score", "no_such_setting": 1})
     # An evaluator that resolves its own defaults is built and read back.
     arrival = resolved_settings({"type": "arrival"})

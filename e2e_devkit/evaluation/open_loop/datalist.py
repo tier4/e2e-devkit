@@ -13,6 +13,7 @@ from t4scene import SceneMetadata, T4Scene
 from t4scene.protobuf import t4_scene_pb2 as pb
 
 from e2e_devkit.common.artifact_io import file_sha256, fingerprint, write_json_atomic
+from e2e_devkit.common.errors import DevkitError, refusing
 from e2e_devkit.common.validation import require_int, require_mapping, require_text
 from e2e_devkit.data.t4.datalists import T4DataList
 from e2e_devkit.data.t4.references import AnchorRef, WindowRef
@@ -87,14 +88,15 @@ class OpenLoopDataList(T4DataList[OpenLoopCase]):
         if root is None:
             path = Path(cast("str | Path", path)).resolve()
             root = path.parent
-            spec = require_mapping(json.loads(path.read_text()), "open-loop data list")
+            with refusing(path):
+                spec = require_mapping(json.loads(path.read_text()), "open-loop data list")
+                if spec.get("format") != FORMAT:
+                    raise ValueError(f"expected {FORMAT} data list")
         else:
             spec = cast("dict[str, Any]", path)
-        if spec.get("format") != FORMAT:
-            raise ValueError(f"expected {FORMAT} data list")
         cases = spec.get("cases")
         if not isinstance(cases, list) or not cases:
-            raise ValueError("expected nonempty open-loop cases")
+            raise DevkitError("expected nonempty open-loop cases")
         history = require_int(
             spec.get("history", SCORING_WINDOW_HISTORY_FRAMES), "history", minimum=1
         )

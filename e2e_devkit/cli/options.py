@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,6 +20,8 @@ from e2e_devkit.common.launch import RankInfo
 
 if TYPE_CHECKING:
     import torch
+
+logger = logging.getLogger(__name__)
 
 
 class CliError(DevkitError):
@@ -56,10 +59,7 @@ def device_of(args: argparse.Namespace) -> torch.device:
     """The device `--device` names, refused before any work starts when it cannot be used."""
     from e2e_devkit.common.devices import resolve_device
 
-    try:
-        return resolve_device(args.device)
-    except ValueError as error:
-        raise CliError(str(error)) from error
+    return resolve_device(args.device)
 
 
 def add_rank_options(parser: argparse.ArgumentParser) -> None:
@@ -177,6 +177,7 @@ def _without_option(argv: Sequence[str], option: str) -> list[str]:
 
 
 def exit_with(error: DevkitError) -> int:
-    """Print `error` as the command's failure and return its exit code."""
+    """Print `error` as the command's failure and return its exit code; `-v` also logs where it was raised."""
+    logger.debug("refused", exc_info=error)
     print(f"t4e2e: error: {error}", file=sys.stderr)
     return 2

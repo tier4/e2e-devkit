@@ -36,6 +36,7 @@ from e2e_devkit.common.artifact_io import (
     write_json_atomic,
     write_text_atomic,
 )
+from e2e_devkit.common.errors import refusing
 from e2e_devkit.common.parallel import parallel_map
 from e2e_devkit.common.provenance import build_provenance
 from e2e_devkit.common.validation import (
@@ -630,10 +631,11 @@ def _validate_data_list_rows(
 def load_data_list(path: str | Path) -> AnchorDataList | RangeDataList:
     """Resolve a compact recording list or a list of indexed Scene spans."""
     path = Path(path).resolve()
-    spec = _read_data_list_spec(path)
-    if spec["format"] == RANGE_LIST_FORMAT:
-        return RangeDataList.from_spec(spec, path)
-    return data_list_from_spec(spec, path)
+    with refusing(path):
+        spec = _read_data_list_spec(path)
+        if spec["format"] == RANGE_LIST_FORMAT:
+            return RangeDataList.from_spec(spec, path)
+        return data_list_from_spec(spec, path)
 
 
 #: Row-address blocks serialized separately from selection metadata.

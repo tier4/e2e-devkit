@@ -4,6 +4,12 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- A mistake in what you give a command (a config or data list that is missing, empty or broken, an
+  unknown key or option, a driver that does not exist, a SQL error) ends it with one line on stderr
+  and exit code 2 in every command, no longer with a traceback. `-v` also prints the traceback. An
+  error inside your own driver or in the devkit still shows one. In Python, these refusals are
+  `DevkitError`, a `ValueError`: a missing data list or config no longer raises `FileNotFoundError`,
+  and an unknown evaluator option no longer raises `TypeError`.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a

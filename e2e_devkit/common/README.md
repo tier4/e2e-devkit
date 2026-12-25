@@ -59,8 +59,12 @@ that provides it; `require_binary()` is the same check for an executable on `PAT
 
 - **Errors.** [errors.py](errors.py) has `DevkitError(ValueError)`, the base of every refusal of
   the devkit's own (`WindowError`, `DataListBuildError`, `CameraSourceError`,
-  `NavSimScoringError`, `CliError`); the command line prints its message and exits 2. A bare
-  `ValueError` is for an argument that is wrong, and `validation.py` raises it for every scalar check.
+  `NavSimScoringError`, `CliError`); the command line prints its message and exits 2 (`-v` adds the
+  traceback). A bare `ValueError` is for an argument that is wrong, and `validation.py` raises it for
+  every scalar check. The code that reads a user's input turns it into a refusal where it reads it:
+  `with refusing(path):` around reading a file, `from_settings(kind, settings, what)` to build an
+  object from a config's keys, `check_arguments()` before calling what a config names. Never wrap more
+  than the reading: an error in the code that runs afterwards is a bug and keeps its traceback.
 - **Stamps.** `artifact_io.stamp(format, version)` writes and `check_stamp(record, format, version,
   what=...)` reads the `format` and `version` fields of every JSON artifact the devkit writes (rank
   records, latency and open-loop results, the closed-loop run record, the LiDAR pack index, the scene

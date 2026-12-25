@@ -1,8 +1,10 @@
 """Named evaluator construction, independent of model and Source types."""
 
+from collections.abc import Callable
 from importlib import import_module
 from typing import Any
 
+from e2e_devkit.common.errors import from_settings
 from e2e_devkit.common.validation import require_mapping, require_text
 from e2e_devkit.evaluation.base.episode_evaluator import EpisodeEvaluator
 from e2e_devkit.evaluation.base.evaluator import Evaluator
@@ -60,8 +62,9 @@ def evaluator_settings(config: object) -> dict[str, dict[str, Any]]:
 
 def build_evaluators(config: object) -> dict[str, Evaluator | EpisodeEvaluator]:
     """Construct each named evaluator without mutating the caller’s settings."""
-    result = {}
+    result: dict[str, Evaluator | EpisodeEvaluator] = {}
     for name, settings in evaluator_settings(config).items():
         kind = settings.pop("type")
-        result[name] = evaluator_class(kind)(**settings)
+        build: Callable[..., Evaluator | EpisodeEvaluator] = evaluator_class(kind)
+        result[name] = from_settings(build, settings, f"evaluators.{name}")
     return result

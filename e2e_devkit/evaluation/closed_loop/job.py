@@ -27,6 +27,7 @@ from e2e_devkit.common.artifact_io import (
     write_text_atomic,
 )
 from e2e_devkit.common.devices import resolve_device
+from e2e_devkit.common.errors import from_settings, refusing
 from e2e_devkit.common.launch import (
     RankInfo,
     check_input_coverage,
@@ -505,39 +506,47 @@ def _simulator_configs(simulator: Mapping[str, Any], modes: set[str]) -> dict[st
 def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, PassRules]:
     """The input and pass rules a job config describes.
 
-    The config keys are those of ``docs/examples/closed_loop.yaml``, which a test keeps complete.
+    The config keys are those of ``docs/examples/closed_loop.yaml``, which a test keeps complete. The
+    whole config is read before the driver is built, so a mistake in it is refused before a model loads.
     """
-    config = require_mapping(config, "the job config")
-    if set(config) - CONFIG_KEYS:
-        raise ValueError(f"unknown job config keys {sorted(set(config) - CONFIG_KEYS)}")
-    spec = require_mapping(config.get("input"), "input")
-    if set(spec) - INPUT_KEYS:
-        raise ValueError(f"unknown input keys {sorted(set(spec) - INPUT_KEYS)}")
-    simulator = require_mapping(config.get("simulator", {}), "simulator")
-    if set(simulator) - SIMULATOR_KEYS:
-        raise ValueError(f"unknown simulator keys {sorted(set(simulator) - SIMULATOR_KEYS)}")
-    mode = simulator.get("perception_mode", PERCEPTION_MODES[0])
-    if mode not in PERCEPTION_MODES:
-        raise ValueError(f"perception_mode must be one of {PERCEPTION_MODES}")
-    target = resolve_device(device)
-    executor_spec = config.get("executor")
-    rules = PassRules.read(config.get("pass_conditions"))
-    if "data_list" not in spec:
-        raise ValueError("input needs a data_list")
-    if not config.get("driver"):
-        raise ValueError("a data_list input takes a driver")
-    driver_spec = require_mapping(config["driver"], "driver")
-    data_list = _input_data_list(spec, simulator)
-    named = _named_modes(data_list, simulator)
-    modes = named or {mode}
+    with refusing("the job config"):
+        config = require_mapping(config, "the job config")
+        if set(config) - CONFIG_KEYS:
+            raise ValueError(f"unknown job config keys {sorted(set(config) - CONFIG_KEYS)}")
+        spec = require_mapping(config.get("input"), "input")
+        if set(spec) - INPUT_KEYS:
+            raise ValueError(f"unknown input keys {sorted(set(spec) - INPUT_KEYS)}")
+        simulator = require_mapping(config.get("simulator", {}), "simulator")
+        if set(simulator) - SIMULATOR_KEYS:
+            raise ValueError(f"unknown simulator keys {sorted(set(simulator) - SIMULATOR_KEYS)}")
+        mode = simulator.get("perception_mode", PERCEPTION_MODES[0])
+        if mode not in PERCEPTION_MODES:
+            raise ValueError(f"perception_mode must be one of {PERCEPTION_MODES}")
+        target = resolve_device(device)
+        rules = PassRules.read(config.get("pass_conditions"))
+        if "data_list" not in spec:
+            raise ValueError("input needs a data_list")
+        if not config.get("driver"):
+            raise ValueError("a data_list input takes a driver")
+        driver_spec = require_mapping(config["driver"], "driver")
+        data_list = _input_data_list(spec, simulator)
+        named = _named_modes(data_list, simulator)
+        modes = named or {mode}
+        sims = _simulator_configs(simulator, modes)
+        executor = from_settings(
+            ExecutorSpec, require_mapping(config.get("executor") or {}, "executor"), "executor"
+        )
+        perturbations = tuple(
+            from_settings(Perturbation, require_mapping(p, "perturbations item"), "perturbations")
+            for p in config.get("perturbations") or [{}]
+        )
+        episode_s = float(simulator["episode_s"]) if "episode_s" in simulator else None
+        batch_size = require_int(
+            spec.get("batch_size", SceneInput.batch_size), "batch_size", minimum=1
+        )
+        mining = MiningRules.read(config["mining"]) if "mining" in config else None
     built = build_driver(driver_spec, device=str(target))
     sensors = built.sensors
-    sims = _simulator_configs(simulator, modes)
-    executor = ExecutorSpec(**require_mapping(executor_spec or {}, "executor"))
-    perturbations = tuple(
-        Perturbation(**require_mapping(p, "perturbations item"))
-        for p in config.get("perturbations") or [{}]
-    )
     scope = {
         "driver": dict(driver_spec),
         "inference_identity": inference_identity(
@@ -557,15 +566,13 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
         target,
         sims,
         None if named else mode,
-        float(simulator["episode_s"]) if "episode_s" in simulator else None,
+        episode_s,
         sensors,
         executor,
         perturbations,
-        batch_size=require_int(
-            spec.get("batch_size", SceneInput.batch_size), "batch_size", minimum=1
-        ),
+        batch_size=batch_size,
         scope=scope,
-        mining=MiningRules.read(config["mining"]) if "mining" in config else None,
+        mining=mining,
     )
     if isinstance(built, BindsMapResources):
         built.bind_map_resources(source.dataset.osm_resource)

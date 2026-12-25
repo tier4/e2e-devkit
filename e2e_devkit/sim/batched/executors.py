@@ -12,6 +12,7 @@ import numpy as np
 import torch
 import yaml
 
+from e2e_devkit.common.errors import check_arguments
 from e2e_devkit.common.extras import require_extra
 from e2e_devkit.common.parallel import usable_cpus
 from e2e_devkit.common.timestamps import s_to_ns
@@ -611,6 +612,7 @@ class ExecutorSpec:
     def __post_init__(self) -> None:
         if self.name not in EXECUTORS:
             raise ValueError(f"unknown executor {self.name!r}; expected one of {sorted(EXECUTORS)}")
+        check_arguments(EXECUTORS[self.name], self._arguments(None), f"executor {self.name!r}")
 
     @property
     def history_frames(self) -> int:
@@ -621,11 +623,12 @@ class ExecutorSpec:
         return max(SIMULATOR_HISTORY_FRAMES, back)
 
     def __call__(self, vehicle: torch.Tensor) -> EgoExecutor:
-        executor = EXECUTORS[self.name]
-        params = dict(self.params)
-        if "vehicle" in inspect.signature(executor).parameters:
-            params["vehicle"] = vehicle
-        return executor(**params)
+        return EXECUTORS[self.name](**self._arguments(vehicle))
+
+    def _arguments(self, vehicle: torch.Tensor | None) -> dict[str, Any]:
+        """The executor's arguments: the parameters, and `vehicle` for one with a vehicle model."""
+        takes = inspect.signature(EXECUTORS[self.name]).parameters
+        return {**self.params, **({"vehicle": vehicle} if "vehicle" in takes else {})}
 
 
 def executor_build(name: str) -> dict[str, str]:

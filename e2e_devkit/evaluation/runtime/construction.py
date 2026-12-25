@@ -14,6 +14,7 @@ from typing import Any
 from t4scene import PlanningOutput, SceneMetadata
 
 from e2e_devkit.common.devices import resolve_device
+from e2e_devkit.common.errors import DevkitError, check_arguments
 from e2e_devkit.data.contract import OsmResourceSource
 from e2e_devkit.drivers.contract import BindsMapResources, BindsRank, Closes, Driver
 from e2e_devkit.evaluation.base.episode_evaluator import (
@@ -25,11 +26,28 @@ from e2e_devkit.evaluation.runtime.inference_identity import inference_identity
 
 
 def factory(spec: Mapping[str, Any], **overrides: Any) -> Any:
-    module, name = spec["factory"].split(":", 1)
-    target: Any = import_module(module)
+    """What the `module:callable` that `spec` names returns for its `kwargs`.
+
+    A name that does not exist or an argument the callable does not take is refused; an error raised
+    inside the module or the callable propagates.
+    """
+    path = spec.get("factory")
+    module, _, name = str(path).partition(":")
+    if not module or not name:
+        raise DevkitError(f"a factory is named module:callable, not {path!r}")
+    try:
+        target: Any = import_module(module)
+    except ModuleNotFoundError as error:
+        if not f"{module}.".startswith(f"{error.name}."):  # an import inside the module
+            raise
+        raise DevkitError(f"factory {path!r}: {error}") from error
     for attribute in name.split("."):
+        if not hasattr(target, attribute):
+            raise DevkitError(f"factory {path!r}: {module} has no {name}")
         target = getattr(target, attribute)
-    return target(**{**spec.get("kwargs", {}), **overrides})
+    arguments = {**spec.get("kwargs", {}), **overrides}
+    check_arguments(target, arguments, f"factory {path!r}")
+    return target(**arguments)
 
 
 def build_driver(spec: Mapping[str, Any], *, device: str) -> Driver:

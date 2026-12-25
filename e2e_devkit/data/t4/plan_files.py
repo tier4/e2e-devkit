@@ -26,6 +26,7 @@ from t4scene import (
 from t4scene.protobuf import planning_output_pb2
 
 from e2e_devkit.common.artifact_io import write_bytes_atomic
+from e2e_devkit.common.errors import DevkitError
 from e2e_devkit.common.timestamps import interval_to_ns
 from e2e_devkit.data.plans import resample_plan, validate_scene_sampling
 from e2e_devkit.data.t4.datalists import AnchorDataList
@@ -119,12 +120,12 @@ def write_ego_plans(directory: str | Path, batches: Iterable[PlanningOutputs]) -
 def read_plan_files(shards: Sequence[str | Path]) -> list[tuple[Path, PlanningOutputs]]:
     """Every plan file of the directories ``shards`` with its decoded batch, each decoded once.
 
-    :raises ValueError: when a shard is not a directory (an empty one is allowed), or two
-        files name one Scene.
+    :raises DevkitError: when a shard is not a directory (an empty one is allowed).
+    :raises ValueError: when two files name one Scene.
     """
     for shard in shards:
         if not Path(shard).is_dir():
-            raise ValueError(f"{shard}: not a plan directory")
+            raise DevkitError(f"{shard}: not a plan directory")
     files = [file for shard in shards for file in sorted(Path(shard).glob(f"*{SUFFIX}"))]
     batches = [decode_plan_file(file) for file in files]
     by_scene(batches)

@@ -101,7 +101,7 @@ class DataListBuildConfig:
         history_frames = self.temporal.history_span + 1
         lidar_steps = self.require_lidar_steps or []
         if any(not -history_frames <= step <= -1 for step in lidar_steps):
-            raise ValueError("required LiDAR steps must be inside the requested history")
+            raise DataListBuildError("required LiDAR steps must be inside the requested history")
         return history_frames
 
 

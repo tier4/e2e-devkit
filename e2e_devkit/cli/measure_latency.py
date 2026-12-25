@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from e2e_devkit.cli.options import add_device_option, job_config, output_path, print_json
+from e2e_devkit.common.errors import from_settings
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -16,6 +17,7 @@ def run(args: argparse.Namespace) -> int:
     from e2e_devkit.evaluation.latency import LatencyConfig, measure_latency
 
     raw = job_config(args.config)
-    report = measure_latency(LatencyConfig(**raw, output=str(args.output), device=args.device))
+    settings = {**raw, "output": str(args.output), "device": args.device}
+    report = measure_latency(from_settings(LatencyConfig, settings, "the job config"))
     print_json({"spans": report["spans"], "scenes": report["scenes"]})
     return 0

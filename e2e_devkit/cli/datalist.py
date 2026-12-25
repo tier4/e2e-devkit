@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import sqlite3
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,6 +30,7 @@ from typing import Any, Dict, Iterator
 
 from e2e_devkit.cli.options import CliError, add_workers_option, output_path
 from e2e_devkit.common.artifact_io import write_text_atomic
+from e2e_devkit.common.errors import refusing
 from e2e_devkit.common.provenance import build_provenance, format_provenance, refuse_dirty_tree
 from e2e_devkit.data.t4.constants import (
     ANNOTATION_SETTINGS,
@@ -251,32 +253,33 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 def build(args: argparse.Namespace) -> AnchorDataList:
     """Translate command options and build the list."""
     from e2e_devkit.database.catalog.datalist import build_catalog_data_list
-    from e2e_devkit.database.catalog.selection import DataListBuildConfig, DataListBuildError
+    from e2e_devkit.database.catalog.selection import DataListBuildConfig
 
-    config = DataListBuildConfig(
-        camera_names=args.camera_names,
-        temporal=TemporalSpec(
-            history_seconds=args.history_seconds,
-            future_seconds=args.future_seconds,
-            hz=args.hz,
-        ),
-        purpose=args.purpose,
-        require_cameras=args.require_cameras,
-        require_camera_steps=args.require_camera_steps,
-        center_stride=args.center_stride,
-        center_pair_period=args.center_pair_period,
-        max_scenes=args.max_scenes,
-        limit_per_scene=args.limit_per_scene,
-        max_ego_accel=args.max_ego_accel,
-        drop_route_start_waits=args.drop_route_start_waits,
-        drop_green_light_waits=args.drop_green_light_waits,
-        drop_post_goal=args.drop_post_goal,
-        require_lidar_steps=args.require_lidar_steps,
-        annotations=args.annotations,
-        include_tags=args.include_tag,
-        exclude_tags=args.exclude_tag,
-        tag_scope=args.tag_scope,
-    )
+    with refusing("datalist"):
+        config = DataListBuildConfig(
+            camera_names=args.camera_names,
+            temporal=TemporalSpec(
+                history_seconds=args.history_seconds,
+                future_seconds=args.future_seconds,
+                hz=args.hz,
+            ),
+            purpose=args.purpose,
+            require_cameras=args.require_cameras,
+            require_camera_steps=args.require_camera_steps,
+            center_stride=args.center_stride,
+            center_pair_period=args.center_pair_period,
+            max_scenes=args.max_scenes,
+            limit_per_scene=args.limit_per_scene,
+            max_ego_accel=args.max_ego_accel,
+            drop_route_start_waits=args.drop_route_start_waits,
+            drop_green_light_waits=args.drop_green_light_waits,
+            drop_post_goal=args.drop_post_goal,
+            require_lidar_steps=args.require_lidar_steps,
+            annotations=args.annotations,
+            include_tags=args.include_tag,
+            exclude_tags=args.exclude_tag,
+            tag_scope=args.tag_scope,
+        )
     try:
         return build_catalog_data_list(
             args.catalog,
@@ -286,7 +289,7 @@ def build(args: argparse.Namespace) -> AnchorDataList:
             hold_out=args.hold_out,
             workers=args.workers,
         )
-    except (DataListBuildError, RuntimeError) as error:
+    except (OSError, RuntimeError, sqlite3.Error) as error:
         raise CliError(str(error)) from error
 
 
