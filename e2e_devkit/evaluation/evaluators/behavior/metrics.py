@@ -404,7 +404,8 @@ def evaluate_object_avoidance(
     the first `round(span / step_s)` rows, and there may be none. The time judged is then given in
     seconds, not counted in rows: the span (or horizon), within `data["object_window_s"]` `(B,)`
     (the window the rows were read over) when given. `data["neighbor_recorded"]` `(B,)`, when
-    given, says a neighbour is recorded in the sample's future outside the rows given.
+    given, says a neighbour is recorded in the sample's future outside the rows given. A row with
+    `status_code` 2 scores 100 here; `ObjectAvoidanceEvaluator` reports it with no verdict.
     """
     if ego_trajs.ndim != 3 or ego_trajs.shape[-1] < 4:
         raise ValueError("ego_trajs must have shape (B, T, D>=4)")
