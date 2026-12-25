@@ -9,9 +9,9 @@ What users of the devkit will notice in each release, newest first.
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a
   rank also starts with `OMP_NUM_THREADS` set to that share, unless you set it yourself; every OpenMP
   and BLAS library in it follows it.
-- Stopping a `--launch-ranks` run (Ctrl-C, SIGTERM, a closed terminal) now stops its ranks and their
-  child processes; SIGTERM used to leave them running and holding their GPUs.
-  `orchestration/run.json` names the signal in `stopped_by`.
+- Stopping a `--launch-ranks` run now stops its ranks and their child processes: SIGTERM to the
+  launching process used to leave them running and holding their GPUs, and SIGINT to it alone did
+  nothing until they finished. `orchestration/run.json` names the signal in `stopped_by`.
 - `evaluate-closed-loop` gives a driver that implements `BindsMapResources` the dataset's stored
   Lanelet2 OSM, as `evaluate-scene-open-loop` already did.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's

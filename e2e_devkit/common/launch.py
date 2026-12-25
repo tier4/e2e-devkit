@@ -270,8 +270,8 @@ class LocalDistributedLauncher:
             merge_error = None
             succeeded = not stops and all(rank.status == "completed" for rank in ranks)
             if succeeded and merge is not None:
-                merging = True
                 try:
+                    merging = True
                     merge()
                 except (Exception, KeyboardInterrupt) as error:
                     merge_error, succeeded = f"{type(error).__name__}: {error}", False
