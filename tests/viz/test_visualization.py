@@ -197,6 +197,30 @@ class TestRenderedViews:
         skipped = bev_image(scene, {"a": self._plan(), "b": None}, view_half_m=40.0)
         assert (skipped != two).any()
 
+    def test_a_lane_border_shows_through_the_vehicle_on_it(self):
+        from dataclasses import replace
+
+        from t4scene.data.objects import BoxObjects, Objects, ObjectSequence
+
+        from e2e_devkit.viz.render.views import bev_image
+        from tests.fixtures.maps import scene_with_native_map
+
+        scene = scene_with_native_map()
+        car = Objects(
+            boxes=BoxObjects(
+                positions=np.array([[20.0, -3.0, 0.0]]),  # on the lane's right border
+                dimensions=np.array([[2.0, 4.0, 1.5]]),
+                headings=np.zeros(1),
+            )
+        )
+        count = len(scene.timestamps_ns)
+        image = bev_image(
+            replace(scene, annotations=ObjectSequence.from_frames([car] * count)), view_half_m=40.0
+        )
+        # Across the car's 2 m width without its outline, 1 m behind its centre and so its heading arrow.
+        across = image[434:446, 400 + round(19 * 8.25)]
+        assert np.ptp(across.astype(int), axis=0).max() > 20
+
     def test_the_camera_panel_projects_the_plan_and_the_boxes_onto_the_image(self):
         from t4scene.data.objects import BoxObjects, Objects
 
