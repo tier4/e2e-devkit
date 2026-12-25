@@ -390,9 +390,10 @@ A run with fewer recordings than workers leaves some workers without samples.
 
 External launchers can pass `--rank N --world-size W` (or set `RANK` and `WORLD_SIZE`), then `--action merge`.
 
-Re-running a rank evaluates all of its samples and replaces its records. After recording
-a run, choose a fresh output directory even if the next job disables recording.
-This keeps each `recording/run.json` with its original report. Use `--action merge`
+Re-running a rank evaluates all of its samples and replaces its records, but never a
+recording: after recording a run, choose a fresh output directory even if the next job disables
+recording. This keeps each `recording/run.json` with its original report. A run that failed before
+it recorded a case leaves its directory free. Use `--action merge`
 to rebuild a report from existing ranks. Merge checks the declared case indices and
 rejects duplicates and mismatched configurations.
 
