@@ -28,6 +28,7 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 from t4scene import T4Scene
+from t4scene.data.traffic_light import TrafficLightSequence
 
 from e2e_devkit.evaluation.contacts.collisions import ttc_projection_steps, ttc_torch
 from e2e_devkit.evaluation.contacts.contact import episode_contacts
@@ -52,11 +53,13 @@ class RowScene:
     """The recorded Scene a row is judged against, and where it sits in the engine's world frame.
 
     ``scene`` is the recorded window anchored at its first frame, with its map and traffic lights.
-    ``origin`` `(4,)` is the pose of the window's axes in the engine's world frame.
+    ``origin`` `(4,)` is the pose of the window's axes in the engine's world frame. ``tick_lights``
+    are the simulated traffic lights at every tick, None when those of the served frames count.
     """
 
     scene: T4Scene
     origin: torch.Tensor
+    tick_lights: TrafficLightSequence | None = None
 
 
 def _ego(pose: torch.Tensor, speed: torch.Tensor, vehicle: torch.Tensor) -> EgoTensors:
@@ -158,12 +161,15 @@ def _red_lights(
 ) -> torch.Tensor:
     """`(n,)` the ticks on which the ego's front centre crossed a red stop line since the last tick.
 
-    The stop line must be of the ego's road level, and the signals are those of the served frame.
+    The stop line must be of the ego's road level, and the signals are those of the served frame, or
+    of the tick when they are simulated.
     ``ground`` `(n,)` is each tick's ground match, its place on the recorded route in frames; the
     recorded height there is the ego's. Where that height is unknown, a stop line of any level
     counts.
     """
-    lights = row.scene.traffic_lights
+    lights, served = row.scene.traffic_lights, frame
+    if row.tick_lights is not None:
+        lights, served = row.tick_lights, torch.arange(len(pose))
     out = torch.zeros(len(pose), dtype=torch.bool)
     if lights is None:
         return out
@@ -174,7 +180,7 @@ def _red_lights(
     crossed = layout.queries.red_light_crossings(
         points[:-1],
         points[1:],
-        frame[1 : len(points)].tolist(),
+        served[1 : len(points)].tolist(),
         lights.at,
         heights=heights[1:],
         level=(SAME_LEVEL_M, SAME_LEVEL_GRADE),

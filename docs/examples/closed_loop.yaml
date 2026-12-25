@@ -28,6 +28,8 @@ simulator:
   max_steps_per_frame: 3
 # How the ego follows its plan: an executor name and its parameters (docs/driver.md lists them).
 executor: {name: placed, params: {}}
+# The lights the Driver sees and is judged by: recorded, or cycles, fixed-time signals drawn from params.seed.
+traffic_lights: {name: recorded, params: {}}
 # Each row is rolled out once under each perturbation; [{}] is one unperturbed rollout.
 perturbations:
   - {start_lateral_m: 0.0, steering_bias_rad: 0.0, observed_speed_lag_s: 0.0, observed_accel_lag_s: 0.0}

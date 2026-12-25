@@ -4,6 +4,10 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- A closed-loop job can simulate its traffic lights: `traffic_lights: {name: cycles, params: {seed: 0}}`
+  puts fixed-time signals on the simulation's clock in place of the recorded ones, for the Driver, the
+  red-light judge and `visualize --rollout`. The default is `recorded`. Rollout traces are of format 5: they
+  name the tick and the traffic lights, and older ones no longer load.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a

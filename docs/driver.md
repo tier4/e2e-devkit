@@ -188,6 +188,9 @@ the observation can use it only at its recorded ego pose.
   angle, atan(wheel base x yaw rate / speed) of each tick at the speed it started with, within
   +-0.7 rad, the last angle held below 0.5 m/s, and the yaw rate of its pose change; an episode
   starts from the recorded speed and steering history.
+- `traffic_lights` is `{name: recorded | cycles, params}` (default `recorded`). `cycles` replaces the recorded lights by
+  fixed-time signals on the map's junctions, on the simulation's clock and drawn from `params.seed`
+  ([Simulated traffic lights](traffic-lights.md#simulated-traffic-lights)).
 - `perturbations` is a list of `{start_lateral_m, steering_bias_rad, observed_speed_lag_s,
   observed_accel_lag_s}`; every row is rolled out once under each (the route ends `~p<k>` when there are several
   and the segment row has a `perturbation` field). The ego starts `start_lateral_m` to the left of its recorded

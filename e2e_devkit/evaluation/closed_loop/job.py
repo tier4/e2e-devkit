@@ -12,7 +12,7 @@ import logging
 import shutil
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +62,7 @@ from e2e_devkit.sim.batched.simulator import (
     PERCEPTION_MODES,
     SimulatorConfig,
 )
+from e2e_devkit.sim.traffic_lights import TrafficLightSpec
 
 from .rollout import ClosedLoopInput, Perturbation, SceneInput
 
@@ -77,6 +78,7 @@ CONFIG_KEYS = frozenset(
         "driver",
         "simulator",
         "executor",
+        "traffic_lights",
         "perturbations",
         "pass_conditions",
         "mining",
@@ -527,6 +529,14 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
     if not config.get("driver"):
         raise ValueError("a data_list input takes a driver")
     driver_spec = require_mapping(config["driver"], "driver")
+    traffic_lights = TrafficLightSpec(
+        **require_mapping(config.get("traffic_lights", {}), "traffic_lights")
+    )
+    mining = MiningRules.read(config["mining"]) if "mining" in config else None
+    if mining is not None and mining.label is not None and traffic_lights.source() is not None:
+        raise ValueError(
+            "mining.label repairs a drive by the recorded lights: use them, or drop label"
+        )
     data_list = _input_data_list(spec, simulator)
     named = _named_modes(data_list, simulator)
     modes = named or {mode}
@@ -548,6 +558,7 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
             },
         ),
         "executor": _executor_scope(executor),
+        "traffic_lights": asdict(traffic_lights),
         "center_stride": spec.get("center_stride"),
         "max_rows": spec.get("max_rows"),
     }
@@ -560,12 +571,13 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
         float(simulator["episode_s"]) if "episode_s" in simulator else None,
         sensors,
         executor,
+        traffic_lights,
         perturbations,
         batch_size=require_int(
             spec.get("batch_size", SceneInput.batch_size), "batch_size", minimum=1
         ),
         scope=scope,
-        mining=MiningRules.read(config["mining"]) if "mining" in config else None,
+        mining=mining,
     )
     if isinstance(built, BindsMapResources):
         built.bind_map_resources(source.dataset.osm_resource)

@@ -19,8 +19,9 @@ from e2e_devkit.evaluation.closed_loop.summary import Route
 from e2e_devkit.geometry.angles import cos_sin_to_yaw, xy_yaw_to_xy_cos_sin
 from e2e_devkit.geometry.arrays import float64
 from e2e_devkit.sim.batched.simulator import TERMINATIONS
+from e2e_devkit.sim.traffic_lights import TrafficLightSpec
 
-TRACE_FORMAT = 4
+TRACE_FORMAT = 5
 
 
 def route_stem(route_id: str, frames: int) -> str:
@@ -42,12 +43,12 @@ def _finite(value: float) -> float | None:
 
 
 def _start_line(
-    entry: Route, frames: int, max_steps: int, goal: np.ndarray, settings: dict
+    entry: Route, frames: int, max_steps: int, goal: np.ndarray, settings: dict, dt: float
 ) -> dict:
     """The trace's first line.
 
     It holds the format, the fingerprint of the run configuration that wrote it, the recorded span,
-    the goal and the step limits. ``max_steps`` is the simulator's step limit in ticks.
+    the goal, the step limits, the tick and the traffic lights. ``max_steps`` is the simulator's step limit in ticks.
     """
     return {
         "event": "start",
@@ -64,6 +65,8 @@ def _start_line(
         "goal_reach_m": settings["goal_reach_m"],
         "max_steps": max_steps,
         "unstick_after": settings["unstick_after"],
+        "tick_s": dt,
+        "traffic_lights": settings["traffic_lights"],
     }
 
 
@@ -169,7 +172,7 @@ class RolloutTrace:
     """A route's ``rollout.jsonl`` trace read back.
 
     It holds the recorded start row, the data list's row it was selected by, that start row's frame
-    id and the episode's recorded frames. Per live tick it holds the ego pose ``poses`` `(K, 4)`
+    id, the episode's recorded frames, the tick and the job's traffic lights. Per live tick it holds the ego pose ``poses`` `(K, 4)`
     `[x, y, cos, sin]` in the recording's axes, its speed ``speeds`` `(K,)`, the served recorded row
     counted from the start row (``served``) and whether the ego was in an at-fault collision
     (``collisions``).
@@ -179,6 +182,8 @@ class RolloutTrace:
     list_row: int
     start_frame_id: int
     frames: int
+    tick_s: float
+    traffic_lights: TrafficLightSpec
     poses: torch.Tensor
     speeds: torch.Tensor
     served: list[int]
@@ -204,6 +209,8 @@ def read_trace(path: Path) -> RolloutTrace:
         list_row=int(start["start_row"]),
         start_frame_id=int(start["start_frame_id"]),
         frames=int(start["frames"]),
+        tick_s=float(start["tick_s"]),
+        traffic_lights=TrafficLightSpec(**start["traffic_lights"]),
         poses=xy_yaw_to_xy_cos_sin(float64([[*step["ego"], step["yaw"]] for step in steps])),
         speeds=float64([step["speed"] for step in steps]),
         served=[int(step["rec_idx"]) for step in steps],
@@ -222,7 +229,7 @@ def write_traces(
     """Write each job's ``rollout.jsonl`` trace into its ``out_dirs`` entry; return the paths.
 
     A trace is a start line, one line per tick and the line that ends it. ``settings`` holds the
-    goal radius, unstick and divergence ticks, and ``results`` each route's step limit. ``timer``
+    goal radius, unstick and divergence ticks and the traffic lights, and ``results`` each route's step limit. ``timer``
     times the traces.
     """
     paths = []
@@ -235,7 +242,7 @@ def write_traces(
         stem = route_stem(entry.route_id, frames)
         with timer.stage("traces"):
             lines = [
-                _start_line(entry, frames, int(host["max_steps"][index]), goal, settings),
+                _start_line(entry, frames, int(host["max_steps"][index]), goal, settings, dt),
                 *_step_lines(host, index, entry, goal, gt[index], dt),
                 _end_line(host, index, goal, settings),
             ]

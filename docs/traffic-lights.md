@@ -103,3 +103,32 @@ Public T4 traffic lights come from the recording's `traffic_lights` column
 Scene row holds the groups of messages stamped at or before its time and not too old, each group
 from its latest such message, and each element keeps its own message's time. A row without such
 a message is unavailable. Without the column the block is unavailable.
+
+## Simulated traffic lights
+
+A closed-loop job with `traffic_lights: {name: cycles, params: {seed: 0}}` puts fixed-time signals in place of the recorded ones. They
+run on the simulation's clock whichever recorded frame the ego is served, so a red light turns green for an ego that waits at it. The
+Driver and the red-light judge see the same lights, and `t4e2e visualize --rollout` draws them from the trace. Stop lines up to 60 m
+apart, directly or through others between them, form a junction. Its lights whose lanes run along one axis are green together, the axes
+one after the other, with yellow and all-red times between them. One seed gives one timing per map. The Scene needs its map. A light
+without a stop line has no signal then, whatever the recording says. `mining.label` needs the recorded lights and refuses these.
+
+The recorded agents went by the recorded lights and do not answer the simulated ones: they may drive through a red light or wait at a
+green one, so a collision with one of them needs a look before it counts against the planner.
+
+`e2e_devkit.sim.traffic_lights.SignalCycles` gives the same signals without a recording, for a simulation of its own:
+
+```python
+import numpy as np
+
+from e2e_devkit.maps.signal_approaches import signal_approaches
+from e2e_devkit.sim.traffic_lights import SignalCycles
+
+cycles = SignalCycles(signal_approaches(map_data), worlds=4, rng=np.random.default_rng(0))
+colours = cycles.states(
+    np.array([0, 100_000_000])
+)  # [world, time, light] of SignalState, lights as in cycles.group_ids
+```
+
+To add another kind of control, write a function of its parameters that returns a `LightSource`, as `cycles` does, and list it in
+`TRAFFIC_LIGHTS`. A rollout asks it for a map's lights once per episode, then for their states every tick.
