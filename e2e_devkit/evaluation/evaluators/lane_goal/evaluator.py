@@ -407,7 +407,7 @@ def blocking_vehicle(
     speeds, fitted = fitted_speeds(road.xy, road.valid, half_window_rows=half, interval_s=interval)
     seen = valid & fitted[:rows]
     median = torch.where(seen, speeds[:rows], torch.full_like(speeds[:rows], float("nan")))
-    median = median.nanmedian(dim=0).values
+    median = median.nanquantile(0.5, dim=0)  # of an even count, between the middle two
     long_enough = valid.sum(dim=0) >= round(config.min_track_s / interval)
     judged = torch.from_numpy(
         np.isin(np.asarray(road.track_ids, dtype=str), sorted(set(ignored_track_ids)), invert=True)

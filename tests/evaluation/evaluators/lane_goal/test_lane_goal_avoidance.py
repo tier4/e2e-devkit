@@ -193,3 +193,13 @@ def test_an_avoidance_needs_lane_share_of_its_box_back():
     assert result.passed is True and 0.7 < d["end_share"] < 0.95
     assert d["lane_runs"][-1][1] == TICKS
     assert judged(ego_poses(lateral=part_back), lane_share=0.9).passed is False
+
+
+def test_the_median_speed_of_an_even_number_of_rows_is_between_the_middle_two():
+    # 40 rows standing and 40 at 1.2 m/s, with a gap between them so that no speed is fitted
+    # across it: the median is 0.6 m/s, not under standing_mps (0.5 m/s), so the car is moving.
+    rows = np.r_[0:40, 50:90]
+    x = np.where(rows < 45, 28.25, 28.25 + 1.2 * (T[rows] - 4.5))
+    car = road_user("car", CAR, x, -2.6, ticks=rows)
+    result = judged(ego_poses(lateral=swerve), objects=(car,))
+    assert goal_diag(result)["undecided"] == "no_blocking_vehicle"
