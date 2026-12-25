@@ -178,6 +178,17 @@ def test_the_executor_builds_the_fleet_from_its_params_and_the_usable_cpus(bindi
     assert (rows, workers) == (3, usable_cpus())
 
 
+def test_the_controllers_step_on_the_threads_the_params_name(binding, params_dir):
+    threads = usable_cpus() + 3
+    ExecutorSpec("autoware_control", _params(params_dir, threads=threads))(_vehicle(WHEEL_BASE))
+    assert FakeFleet.instances[0].args[-1] == threads
+    for wrong in (0, 1.5):
+        with pytest.raises(ValueError, match="threads must be"):
+            ExecutorSpec("autoware_control", _params(params_dir, threads=wrong))(
+                _vehicle(WHEEL_BASE)
+            )
+
+
 def test_the_executor_refuses_wheel_bases_off_the_vehicle_models(binding, params_dir):
     with pytest.raises(ValueError, match="wheel base of 2.8"):
         _executor_with(params_dir, _vehicle(WHEEL_BASE, WHEEL_BASE + 0.06))

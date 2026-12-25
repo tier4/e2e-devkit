@@ -354,7 +354,11 @@ wheel angle).
   read inside `params_dir`: the file set is part of the contract with the binding),
   `planner_latency_s` (measured on the vehicle) and optionally `wheel_base_atol_m` (default 0.05):
   routes whose wheel base differs from `vehicle_info`'s by more are refused. The controllers of a
-  batch step on one thread per usable CPU, while the observers measure the tick. The stages of
+  batch step on `threads` threads (optional; default: one per usable CPU, which for a rank is its
+  equal share), while the observers measure the tick. When the ranks on one GPU run their model in
+  turns (the driver holds a lock around it), a rank that waits for its turn leaves its CPUs idle, and
+  more `threads` than the share, up to all the CPUs of those ranks, can make the run faster. The
+  devkit itself takes no turns; without them, more threads only make the ranks compete. The stages of
   Autoware's planning pipeline between the planner and the controller (trajectory modifier, selector
   and validator) are not simulated.
 - `placed`: the ego is placed on the plan's pose of each tick.

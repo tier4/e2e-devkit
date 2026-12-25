@@ -13,9 +13,9 @@ import torch
 import yaml
 
 from e2e_devkit.common.extras import require_extra
-from e2e_devkit.common.parallel import burst_cpus
+from e2e_devkit.common.parallel import usable_cpus
 from e2e_devkit.common.timestamps import s_to_ns
-from e2e_devkit.common.validation import require_float
+from e2e_devkit.common.validation import require_float, require_int
 from e2e_devkit.geometry.angles import cos_sin_to_yaw, turn, yaw_to_cos_sin
 from e2e_devkit.geometry.transforms import pose_to_local, rotate
 from e2e_devkit.sim.batched.longitudinal import AutowareLongitudinal
@@ -417,7 +417,7 @@ class AutowareControlExecutor:
     `ctrl_period`. A new plan reaches the controllers `planner_latency_s` after the frame it was
     planned from, with the speed, acceleration and front wheel angle columns of the published plan
     (`published_plans`). The controllers and the vehicle model run on the CPU, in Autoware's
-    compiled code, on one thread per usable CPU.
+    compiled code, on `threads` threads.
     """
 
     concurrent: ClassVar[bool] = True
@@ -430,14 +430,15 @@ class AutowareControlExecutor:
         plant_files: Sequence[str],
         planner_latency_s: float,
         wheel_base_atol_m: float = 0.05,
+        threads: int | None = None,
     ) -> None:
         """Read the controllers' parameter files `controller_files` and the vehicle model's `plant_files`.
 
         The names are inside `params_dir`, which must also hold `vehicle_info.param.yaml`, the wheel
         base the routes must match within `wheel_base_atol_m`. `planner_latency_s` is the time from a
         plan's input frame to its arrival at the controller. The controllers step on
-        `burst_cpus()` threads; `vehicle` `(B, 5)` holds the egos' `EgoShape`
-        values.
+        `threads` threads, by default one per usable CPU (the default of every `--workers`); `vehicle`
+        `(B, 5)` holds the egos' `EgoShape` values.
         """
         params = Path(params_dir)
         ((_, node),) = yaml.safe_load((params / VEHICLE_INFO_FILE).read_text()).items()
@@ -455,7 +456,7 @@ class AutowareControlExecutor:
             [str(params / name) for name in controller_files],
             [str(params / name) for name in plant_files],
             len(vehicle),
-            burst_cpus(),
+            usable_cpus() if threads is None else require_int(threads, "threads", minimum=1),
         )
         self.rows = _RowState()
 
