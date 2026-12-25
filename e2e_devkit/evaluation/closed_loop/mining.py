@@ -101,7 +101,9 @@ class MiningRules:
             )
         return cls(
             border_margin_m=border_margin_m,
-            moving_mps=float(config.get("moving_mps", cls.moving_mps)),
+            moving_mps=require_float(
+                config.get("moving_mps", cls.moving_mps), "moving_mps", minimum=0.0
+            ),
             credit_gap_ticks=require_int(
                 config.get("credit_gap_ticks", cls.credit_gap_ticks), "credit_gap_ticks", minimum=0
             ),

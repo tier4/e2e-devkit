@@ -20,6 +20,9 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- `evaluate-closed-loop` refuses a config whose pass check is not `true` or `false` (the text
+  `"false"` counted as `true`), whose `simulator.episode_s` is not positive, or whose
+  `simulator.goal_reach_m` or `mining.moving_mps` is negative or not a number.
 
 ## 0.4.0 - 2026-12-23
 

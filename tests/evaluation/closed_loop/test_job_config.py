@@ -1,10 +1,13 @@
 """The closed-loop job's config: its pass rules and what it refuses."""
 
+import math
+
 import pytest
 
 pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
 
 from e2e_devkit.evaluation.closed_loop.job import PassRules, build_job
+from tests.fixtures.closed_loop import closed_loop_listing
 
 
 def test_without_pass_conditions_the_packaged_per_group_table_applies() -> None:
@@ -25,6 +28,19 @@ def test_a_pass_rule_names_only_known_checks() -> None:
 
 
 @pytest.mark.parametrize(
+    ("spec", "key"),
+    [
+        ({"default": {"collision": "false"}}, "default.collision"),
+        ({"groups": {"departure": {"collision": 0}}}, "groups.departure.collision"),
+    ],
+)
+def test_a_pass_rule_is_true_or_false(spec: dict, key: str) -> None:
+    """The text "false" is not read as true, and the message names the key."""
+    with pytest.raises(ValueError, match=f"pass_conditions {key} must be a boolean"):
+        PassRules.read(spec)
+
+
+@pytest.mark.parametrize(
     ("config", "message"),
     [
         ({"input": {}}, "needs a data_list"),
@@ -41,6 +57,31 @@ def test_a_pass_rule_names_only_known_checks() -> None:
     ],
 )
 def test_a_job_config_is_checked_before_anything_is_built(config: dict, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        build_job(config, "cpu")
+
+
+@pytest.mark.parametrize(
+    ("block", "values", "message"),
+    [
+        ("simulator", {"episode_s": 0}, "episode_s must be positive"),
+        ("simulator", {"episode_s": -1.0}, "episode_s must be positive"),
+        ("simulator", {"episode_s": math.nan}, "episode_s must be finite"),
+        ("simulator", {"goal_reach_m": -1}, "goal_reach_m must be at least 0"),
+        ("simulator", {"goal_reach_m": math.nan}, "goal_reach_m must be finite"),
+        ("mining", {"moving_mps": math.nan}, "moving_mps must be finite"),
+    ],
+)
+def test_an_impossible_number_is_refused_before_the_driver_is_built(
+    tmp_path, block: str, values: dict, message: str
+) -> None:
+    closed_loop_listing(tmp_path, 1).write(tmp_path / "list.json")
+    config = {
+        "input": {"data_list": str(tmp_path / "list.json")},
+        "driver": {"factory": "no_such_package:driver"},
+        "simulator": {"episode_s": 0.4},
+    }
+    config[block] = {**config.get(block, {}), **values}
     with pytest.raises(ValueError, match=message):
         build_job(config, "cpu")
 
