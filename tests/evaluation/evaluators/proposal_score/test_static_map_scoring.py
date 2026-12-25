@@ -46,6 +46,7 @@ METRICS = [
 def test_device_selection_tracks_current_gpu_unless_explicit(monkeypatch, configured_device):
     """A bare `cuda` scorer binds the constructing thread's GPU; an explicit card stays."""
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 3)
     monkeypatch.delenv("LOCAL_RANK", raising=False)
     for current in [0, 1]:
         monkeypatch.setattr(torch.cuda, "current_device", lambda index=current: index)

@@ -218,6 +218,14 @@ def test_auto_is_the_cpu_without_cuda_and_a_gpu_is_refused(monkeypatch):
         resolve_device("gpu")
 
 
+def test_a_gpu_the_process_does_not_see_is_refused(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    assert resolve_device("cuda:1") == torch.device("cuda", 1)
+    with pytest.raises(ValueError, match="'cuda:2' does not exist: this process sees 2 CUDA"):
+        resolve_device("cuda:2")
+
+
 @pytest.mark.gpu
 def test_auto_is_this_process_gpu(monkeypatch):
     monkeypatch.delenv("LOCAL_RANK", raising=False)

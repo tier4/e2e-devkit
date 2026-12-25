@@ -40,7 +40,7 @@ artifact. These utilities are separate from sample identities and tags.
 
 [devices.py](devices.py) holds `resolve_device()`, the one
 rule behind every `device` setting (`auto`: this process's GPU when CUDA is available, else the
-CPU).
+CPU). A GPU that the process does not see is refused.
 
 ## Ranks, workers, spans and extras
 

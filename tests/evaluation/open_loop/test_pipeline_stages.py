@@ -185,6 +185,7 @@ def test_gpu_scoring_keeps_the_callers_cuda_device(tmp_path, monkeypatch):
     state.device = 1
     seen = []
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     monkeypatch.setattr(torch.cuda, "current_device", lambda: getattr(state, "device", 0))
     monkeypatch.setattr(
         torch.cuda,
@@ -244,6 +245,7 @@ def test_overlapped_gpu_scoring_keeps_the_callers_cuda_card(
         runs_torch = False
 
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     monkeypatch.setattr(torch.cuda, "current_device", lambda: getattr(state, "device", 0))
     monkeypatch.setattr(
         torch.cuda,
@@ -307,6 +309,7 @@ def test_a_gpu_run_merges_on_a_host_without_cuda(tmp_path, monkeypatch):
     from tests.fixtures.open_loop import Source as RecordedSource
 
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     monkeypatch.setattr(torch.cuda, "current_device", lambda: 1)
     monkeypatch.setattr(torch.cuda, "set_device", lambda device: None)
     monkeypatch.setattr(
@@ -367,6 +370,7 @@ def test_two_gpu_scorers_overlap_only_on_one_shared_card(
         runs_torch = False
 
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
     monkeypatch.setattr(torch.cuda, "current_device", lambda: getattr(state, "device", 0))
     monkeypatch.setattr(
         torch.cuda,
