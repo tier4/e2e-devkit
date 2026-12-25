@@ -63,7 +63,7 @@ def test_each_episode_gets_its_first_offence_credit_frames_and_contact_kind() ->
     results["clearance_m"][3, 6:] = -0.1
     results["speed"][3] = 0.5
     results["border_m"][4, 3] = 0.0
-    records = mined_records(_extras(6), results, 1, RULES)
+    records = mined_records(_extras(6), results, RULES)
 
     assert [record["outcome"] for record in records] == [
         "clean",
@@ -100,7 +100,7 @@ def test_a_credited_frame_carries_the_simulated_and_recorded_ego_and_the_driven_
     results["pose"][0, :, 1] = torch.linspace(0.0, 1.1, TICKS, dtype=torch.float64)
     results["speed"][0] = torch.arange(TICKS, dtype=torch.float32) + 5.0
     results["clearance_m"][0, 9:] = -0.1
-    (record,) = mined_records(_extras(1), results, 1, RULES)
+    (record,) = mined_records(_extras(1), results, RULES)
     for entry in record["credited"]:
         assert entry["pose"] == results["pose"][0, entry["tick"]].tolist()
         assert entry["speed"] == results["speed"][0, entry["tick"]].item()
@@ -119,7 +119,7 @@ def test_a_collision_that_began_slowly_takes_the_verdict_of_its_first_contact() 
     results["clearance_m"][:, 4:] = -0.1
     results["overlap_kind"][0, 4:] = ContactKind.FRONT
     results["overlap_at_fault"][0, 4:] = True
-    first, second = mined_records(_extras(2), results, 1, RULES)
+    first, second = mined_records(_extras(2), results, RULES)
     assert (first["offence_tick"], first["contact_kind"], first["at_fault"]) == (9, "FRONT", True)
     assert (second["contact_kind"], second["at_fault"]) == ("NONE", False)
 
@@ -129,7 +129,7 @@ def test_by_default_touching_or_crossing_a_border_is_an_offence() -> None:
     results["border_m"][0, 9:] = 0.01
     results["border_m"][1, 9:] = 0.0
     results["border_m"][2, 9:] = -0.01
-    near, *hits = mined_records(_extras(3), results, 1, MiningRules())
+    near, *hits = mined_records(_extras(3), results, MiningRules())
     assert near["outcome"] == "clean"
     assert [(hit["offence"], hit["offence_tick"]) for hit in hits] == [("road_border", 9)] * 2
 
@@ -138,7 +138,7 @@ def test_a_frame_served_on_several_credited_ticks_is_credited_once() -> None:
     results = _results(1)
     results["frame"][0, 5:7] = 5
     results["clearance_m"][0, 9:] = -0.1
-    (record,) = mined_records(_extras(1), results, 1, RULES)
+    (record,) = mined_records(_extras(1), results, RULES)
     assert [(c["tick"], c["frame"]) for c in record["credited"]] == [(4, 4), (5, 5), (7, 7)]
 
 
@@ -269,6 +269,24 @@ def _mine_drifting(tmp_path, *, edit=None, interval_ns=100_000_000, start=10, **
         scenes = [mined.get_scene(i) for i in range(len(mined))]
     metadata = json.loads((tmp_path / "out/mined_scenes/metadata.json").read_text())
     return record, scenes, metadata["profile"]
+
+
+@pytest.mark.parametrize("replan_steps", [1, 10])
+def test_an_offence_under_the_first_plan_is_mined(tmp_path, replan_steps) -> None:
+    """A driver cuts across the standing car within its first second and is clear of it after: the
+    collision is the route's first offence however seldom the driver plans.
+    """
+    record, _, _ = _mine_drifting(
+        tmp_path,
+        start=24,
+        driver={
+            "factory": "tests.fixtures.closed_loop:drifting_driver",
+            "kwargs": {"lateral_mps": 6.0, "forward_mps": 10.0},
+        },
+        simulator={"replan_steps": replan_steps, "goal_reach_m": 0.5, "episode_s": 2.0},
+    )
+    assert record["outcome"] == "offence_before_credit_window"
+    assert (record["offence"], record["offence_tick"]) == ("collision", 4)
 
 
 def test_every_credited_frame_gets_a_label_decision_and_the_kept_ones_a_scene(tmp_path) -> None:

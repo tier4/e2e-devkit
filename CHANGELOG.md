@@ -20,6 +20,9 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- Mining finds a route's first offence on any tick after the first. With `replan_steps` above 1 it
+  skipped the ticks before the second plan, so a route that hit something there could be recorded as
+  `clean` and count as offence-free in the pseudo MpD.
 
 ## 0.4.0 - 2026-12-23
 
