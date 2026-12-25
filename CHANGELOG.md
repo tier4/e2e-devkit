@@ -4,6 +4,8 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- `training.plan_score.group_metrics` refuses a metric name that two evaluators report, and a
+  value that is not finite. It used to keep only the last evaluator's value, and to pass NaN on.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a

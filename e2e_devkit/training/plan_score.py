@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import shutil
 import time
 from collections.abc import Mapping
@@ -51,16 +52,25 @@ else:
 def group_metrics(group: Mapping[str, Any]) -> dict[str, float]:
     """The metrics of one report group (``report["groups"][label]``) as ``{name: value}``.
 
-    Each evaluator's finite aggregate is keyed by its full metric name.
+    Each evaluator's aggregate is keyed by its full metric name.
+
+    :raises ValueError: for a metric name that two evaluators report, and for a nonfinite value.
     """
     flat: dict[str, float] = {}
-    for aggregate in group.values():
+    for evaluator, aggregate in group.items():
         for name, value in aggregate.items():
             if isinstance(value, Mapping):
                 value = value.get("mean")
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                flat[name] = float(value)
-    flat.pop("num_scenes", None)
+            if name == "num_scenes" or isinstance(value, bool):
+                continue
+            if not isinstance(value, (int, float)):
+                continue
+            if name in flat:
+                first = next(other for other in group if name in group[other])
+                raise ValueError(f"evaluators {first!r} and {evaluator!r} both report {name!r}")
+            if not math.isfinite(value):
+                raise ValueError(f"evaluator {evaluator!r} reports a nonfinite {name!r}")
+            flat[name] = float(value)
     return flat
 
 
