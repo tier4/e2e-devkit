@@ -224,13 +224,16 @@ def rollout_bev(
     origin = pose_to_world(
         xy_yaw_to_xy_cos_sin(float64(anchor_ego_pose(scene))), float64(scene_center_pose(scene))
     )
-    payload = scene_payload(scene, None, title=title, view_half_m=view_half_m)
     (first, (poses, speed, _)), *others = rollouts.items()
     ego = pose_to_local(poses[-1], origin).tolist()
+    # The view is around the simulated ego, but the payload is read around the recorded one.
+    reach = view_half_m + max(abs(ego[0]), abs(ego[1]))
+    payload = scene_payload(scene, None, title=title, view_half_m=reach)
     payload = replace(
         payload,
         ego=replace(payload.ego, x=ego[0], y=ego[1], cos=ego[2], sin=ego[3], speed=speed),
         recorded_ego=float64([0.0, 0.0, 1.0, 0.0]),
+        view_half_m=view_half_m,
     )
     colors = {first: style.EGO} | {
         label: style.SERIES[index % len(style.SERIES)] for index, (label, _) in enumerate(others)
