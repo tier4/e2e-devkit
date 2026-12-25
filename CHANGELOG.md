@@ -4,6 +4,9 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- The constant-velocity baseline plans in the axes of the ego at the anchor for every Scene. On a
+  Scene in other axes (a stored window, or a source with `reanchor: false`) it used to drive along
+  the Scene's axes: its results on such Scenes from earlier versions are wrong.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a
