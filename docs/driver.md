@@ -325,6 +325,11 @@ The summaries pool the rollouts of both perception
 modes; split them by the rows' `perception_mode`, as the `reproducer` block (repeats, snaps) means
 different things in each mode.
 
+`segments.jsonl`, `summary.json` and the traces hold no `Infinity` or `NaN`. A value that had
+nothing to measure is `null`, such as the clearances of a rollout with no agent, or no road border
+within reach, `strongest_mps2` without a strong brake, and the pass rate and means of a run with no
+finished rollout.
+
 ## Simulation and scoring
 
 Each row starts on its first recorded frame and ends at its goal (within `goal_reach_m` of the last

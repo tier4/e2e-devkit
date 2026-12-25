@@ -122,7 +122,7 @@ def _step_lines(
                 "collision": bool(row["at_fault"][k]),
                 "rb_dist_m": _finite(row["border_m"][k]),
                 "red_light_violation": bool(row["red_light_violation"][k]),
-                "gt_deviation_m": round(float(row["deviation_m"][k]), 3),
+                "gt_deviation_m": _rounded(row["deviation_m"][k], 3),
                 "gt_speed_diff_mps": _rounded(speed_diff[k], 3),
                 "gt_accel_diff_mps2": _rounded(accel_diff[k], 3),
                 "gt_accel_mps2": _rounded(recorded_accel[k], 3),
@@ -241,7 +241,7 @@ def write_traces(
             ]
             write_text_atomic(
                 out_dir / f"{stem}.rollout.jsonl",
-                "".join(json.dumps(line, default=float) + "\n" for line in lines),
+                "".join(json.dumps(line, default=float, allow_nan=False) + "\n" for line in lines),
             )
         paths.append(out_dir / f"{stem}.rollout.jsonl")
     return paths

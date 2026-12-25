@@ -317,6 +317,15 @@ def test_rows_of_one_batch_run_as_they_run_alone(tmp_path):
         torch.testing.assert_close(batch["pose"][row], alone["pose"][0])
 
 
+def _strict_json(text: str):
+    """`text` parsed, refusing the `Infinity` and `NaN` that are not JSON."""
+
+    def refuse(constant: str):
+        raise AssertionError(f"{constant} is not JSON")
+
+    return json.loads(text, parse_constant=refuse)
+
+
 def test_a_data_list_is_evaluated_and_merged_into_one_report(tmp_path):
     pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
     from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
@@ -338,9 +347,13 @@ def test_a_data_list_is_evaluated_and_merged_into_one_report(tmp_path):
     summary = merge_ranks(ranks, tmp_path / "merged")
 
     rows = [
-        json.loads(line) for line in (tmp_path / "merged/segments.jsonl").read_text().splitlines()
+        _strict_json(line) for line in (tmp_path / "merged/segments.jsonl").read_text().splitlines()
     ]
     assert len(rows) == 4 and summary["all"]["n_segments"] == 4
+    # The generated road has no border, so there is no clearance to one.
+    assert all(row["road_border"]["clearance_min_m"] is None for row in rows)
+    report = _strict_json((tmp_path / "merged/summary.json").read_text())
+    assert report["groups"]["driver"]["road_border"]["clearance_min_m"] is None
     assert {row["group"] for row in rows} == {"driver"} == set(summary["groups"])
     assert {"max_speed_mps", "stuck"} <= rows[0]["comfort"].keys()
     kinds = {f"{kind.name.lower()}_count" for kind in ContactKind if kind != ContactKind.NONE}
@@ -1313,3 +1326,30 @@ def test_a_non_finite_plan_is_a_failure_not_a_goal(tmp_path, monkeypatch):
     assert not [job for batch in batches for job in batch.jobs]
     assert sorted(route for route, _ in failures) == sorted(row.token for row in source.rows(0, 1))
     assert all("plan poses" in error for _, error in failures), failures
+
+
+def test_a_run_with_no_finished_rollout_reports_null_rates(tmp_path, monkeypatch):
+    pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
+    from e2e_devkit.evaluation.closed_loop import job as closed_loop_job
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing = tmp_path / "list.json"
+    closed_loop_listing(tmp_path, 2).write(listing)
+    config = {
+        "input": {"data_list": str(listing)},
+        "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
+        "simulator": {"goal_reach_m": 0.5, "episode_s": 0.4},
+    }
+    source, rules = closed_loop_job.build_job(config, "cpu")
+
+    def drive_batch(*args, **kwargs):
+        raise RuntimeError("no plan")
+
+    monkeypatch.setattr(source.driver, "drive_batch", drive_batch)
+    closed_loop_job.run_rank(source, rules, tmp_path / "rank", 0, 1)
+    closed_loop_job.merge_ranks([tmp_path / "rank"], tmp_path / "merged")
+
+    total = _strict_json((tmp_path / "merged/summary.json").read_text())["all"]
+    assert (total["n_segments"], total["failed_routes"]) == (0, 2)
+    keys = ("pass_rate", "mean_route_completion", "mean_gt_deviation_m")
+    assert [total[key] for key in (*keys, "gt_deviation_unmeasured_rate")] == [None] * 4

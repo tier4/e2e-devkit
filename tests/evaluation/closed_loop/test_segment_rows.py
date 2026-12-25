@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from types import SimpleNamespace
 
@@ -26,8 +27,11 @@ from e2e_devkit.evaluation.closed_loop.summary import (
     PASS_CHECKS,
     Route,
     closed_loop_rows,
+    groups_manifest,
     passes,
+    summarize,
 )
+from e2e_devkit.evaluation.closed_loop.traces import write_traces
 from e2e_devkit.sim.batched.executors import PlacedTrackingExecutor
 from e2e_devkit.sim.batched.metrics import (
     NEAR_MISS_M,
@@ -378,6 +382,41 @@ def test_no_finite_clearance_leaves_no_digest(native):
     for row, side in zip(rows, sidecars, strict=True):
         assert row["object"]["clearance_finite_steps"] == 0
         assert side == {"route": row["route"]}
+
+
+def test_what_was_not_measured_is_null_in_a_row_and_its_summaries(native) -> None:
+    """A drive with no agent or border in reach, no strong brake and no recorded segment."""
+    data = {
+        **native.results,
+        "clearance_m": torch.full_like(native.results["clearance_m"], math.inf),
+        "border_m": torch.full_like(native.results["border_m"], math.inf),
+        "deviation_measured": torch.zeros_like(native.results["deviation_measured"]),
+    }
+    rows, sidecars = closed_loop_rows(native.jobs, data, 0.1)
+    (row,) = rows
+    row["passed"] = True
+    summary = summarize(rows, sidecars)
+    total = groups_manifest([summary])
+    json.dumps([rows, summary, total], allow_nan=False)
+    clearances = ("clearance_min_m", "clearance_mean_m", "clearance_p5_m")
+    for block in (row, summary):
+        for name in ("object", "road_border"):
+            assert [block[name][key] for key in clearances] == [None] * 3
+        assert block["strong_brake"]["strongest_mps2"] is None
+        assert block["mean_gt_deviation_m"] is None
+    assert total["mean_gt_deviation_m"] is None
+    empty = groups_manifest([])
+    keys = ("pass_rate", "mean_route_completion", "mean_gt_deviation_m")
+    assert [empty[key] for key in (*keys, "gt_deviation_unmeasured_rate")] == [None] * 4
+
+
+def test_a_tick_without_a_recorded_segment_has_a_null_deviation_in_the_trace(tmp_path) -> None:
+    results, _ = _segment_row(heading_cos=-1.0, max_steps=10)
+    jobs = [SimpleNamespace(entry=Route("0", "reproducer", 3))]
+    settings = {"run": "r", "goal_reach_m": 0.5, "unstick_after": 0, "diverge_after": 30}
+    (path,) = write_traces(jobs, results, 0.1, [tmp_path], settings)
+    steps = [json.loads(line) for line in path.read_text().splitlines()][1:-1]
+    assert [step["gt_deviation_m"] for step in steps].count(None) == 5
 
 
 def test_an_unmeasured_frame_association_is_not_scored_as_the_last_interval(native):
