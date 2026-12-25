@@ -512,10 +512,16 @@ def test_a_rank_starts_when_another_ranks_recording_is_missing(tmp_path):
     from tests.fixtures.scene import window_manifest
 
     scene = closed_loop_listing(tmp_path, 1).rows[0][0]
-    listing = tmp_path / "list.json"
-    identified(
-        tmp_path / "root", [(scene, 31), ("missing/recording", 3)], manifest=window_manifest(2, 1)
-    ).write(listing)
+    root, listing = tmp_path / "root", tmp_path / "list.json"
+    missing = make_scene(root, name="missing")
+    data_list = identified(
+        root,
+        [(scene, 31), (missing.relative_to(root).as_posix(), 31)],
+        manifest=window_manifest(2, 1),
+    )
+    assert "first_frame" not in data_list.dataset[data_list.rows[1][0]]
+    data_list.write(listing)
+    (missing / "t4scene/scene.pb").unlink()
     source, rules = build_job(_rank_config(listing), "cpu")
     run_rank(source, rules, tmp_path / "rank0", 0, 2)
     assert (tmp_path / "rank0/rank_0.json").exists()
@@ -911,6 +917,30 @@ def test_anchor_list_requires_a_fixed_episode_duration(tmp_path):
         build_job({"input": {"data_list": str(path)}, "driver": {"factory": "unused"}}, "cpu")
 
 
+def test_an_episode_longer_than_the_recording_left_after_a_row_is_refused(tmp_path):
+    """The list's last row has three recorded frames left: 0.3 s fits, and both rows roll out whole.
+    A longer episode is refused before any rollout, with the seconds asked for and left.
+    """
+    from e2e_devkit.evaluation.closed_loop.job import build_job
+    from tests.fixtures.datalist import identified
+    from tests.fixtures.scene import N_FRAMES, window_manifest
+
+    scene = make_scene(tmp_path).relative_to(tmp_path).as_posix()
+    path = tmp_path / "anchors.json"
+    identified(tmp_path, [(scene, 31), (scene, N_FRAMES - 3)], window_manifest(2, 1)).write(path)
+
+    def source(episode_s):
+        config = _rank_config(path)
+        config["simulator"]["episode_s"] = episode_s
+        return build_job(config, "cpu")[0]
+
+    whole = source(0.3)
+    batch = whole._roll_out(whole.rows(0, 1), MapResourceStore(max_maps=1), NO_TIMING, {})
+    assert batch.results["frame_counts"].tolist() == [3, 3]
+    with pytest.raises(ValueError, match="episode_s is 0.4 s, but 1 of 2 rows .* shortest 0.3 s"):
+        source(0.4)
+
+
 def test_route_specific_ends_reject_rebuilt_recordings(tmp_path):
     from e2e_devkit.data.t4.datalists import RangeDataList
     from e2e_devkit.data.t4.references import RangeRef
@@ -1056,7 +1086,7 @@ def test_the_job_serves_the_sweeps_the_drivers_adapter_declares(tmp_path):
         config = {
             "input": {"data_list": str(listing)},
             "driver": {"factory": factory},
-            "simulator": {"episode_s": 20},
+            "simulator": {"episode_s": 8},
         }
         return build_job(config, "cpu")[0]
 
