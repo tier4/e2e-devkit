@@ -4,6 +4,9 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- The ego shift (`check_shifts`, `shifted_scenes`) refuses a move that is not finite.
+  `shifted_scenes` used to return a Scene with NaN ego poses for one. Without any move,
+  `shifted_scenes` now returns no Scenes instead of failing.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a
