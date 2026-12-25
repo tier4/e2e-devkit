@@ -14,6 +14,7 @@ from e2e_devkit.data.t4.source import SceneSource
 from e2e_devkit.data.t4.stored import SensorRequest, StoredScene
 from e2e_devkit.data.t4.writer import recording_entry, write_recording_index
 from e2e_devkit.data.window_id import window_id
+from tests.fixtures.datalist import identified
 from tests.fixtures.scene import make_scene
 
 
@@ -60,6 +61,28 @@ def test_registered_recording_preserves_windows_sensors_identity_and_range_reads
     for selection_path in (path, range_path):
         with pytest.raises(ValueError, match="index changed"):
             load_data_list(selection_path)
+
+
+@pytest.mark.parametrize("kind", ["anchor", "range"])
+def test_a_list_is_written_through_a_link_but_never_over_its_dataset_index(tmp_path, kind):
+    index = identified(tmp_path, [("drive", 0)]).dataset.path
+    listing = (
+        AnchorDataList.from_dataset(index, [("drive", 0)])
+        if kind == "anchor"
+        else RangeDataList(index, [RangeRef("drive", 0, 1)])
+    )
+    original = index.read_bytes()
+    link = tmp_path / "link.json"
+    link.symlink_to(index)
+    for path in (index, link):
+        with pytest.raises(ValueError, match="cannot overwrite its dataset index"):
+            listing.write(path)
+    assert index.read_bytes() == original
+
+    link.unlink()
+    link.symlink_to(tmp_path / "lists/stored.json")
+    listing.write(link)
+    assert link.is_symlink() and len(load_data_list(link)) == 1
 
 
 def test_catalog_publishes_the_dataset_used_by_new_training_lists(tmp_path):
