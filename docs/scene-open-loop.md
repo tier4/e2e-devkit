@@ -482,9 +482,14 @@ sampling the scorer needs 40 future rows, and 49 with the time-to-collision metr
 projection step, `ttc_projection_steps`, is 9 rows past the horizon). Sources must provide that window and
 valid component timestamps; selecting an evaluator does not extend a Source's
 window or make incompatible evidence valid. V2 history comfort consumes all
-aligned history supplied by the Source, with no minimum. Keep the history
+aligned history supplied by the Source. Keep the history
 window fixed across compared runs; the saved-plans command separately fixes
 31 rows including the anchor.
+
+Collision, time-to-collision, drivable-area and comfort metrics score the plan as a
+simulated vehicle drives it. The simulation starts at the ego's speed between its last two
+poses, so these metrics need the row before the anchor. The Scene's recorded velocity is not
+read: it can lag the poses that the plan starts from.
 
 Object annotations and turn indicators can use previous-message observations.
 The default `observation_max_age_s` is 0.2 s (`DEFAULT_OBSERVATION_MAX_AGE_S`); configure

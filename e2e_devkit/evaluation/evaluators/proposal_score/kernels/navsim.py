@@ -72,7 +72,11 @@ from e2e_devkit.evaluation.evaluators.proposal_score.scene_reference import (
     indicators_with_current,
     local_histories,
 )
-from e2e_devkit.evaluation.evaluators.proposal_score.types import MAP_METRICS, OBJECT_METRICS
+from e2e_devkit.evaluation.evaluators.proposal_score.types import (
+    MAP_METRICS,
+    OBJECT_METRICS,
+    SIMULATED_METRICS,
+)
 from e2e_devkit.evaluation.evaluators.proposal_score.window_arrays import (
     lane_change_exempt,
     split_rows,
@@ -184,7 +188,6 @@ def score_navsim_batch(
         if "ego_progress" in context.required_metrics or context.needs_human_filter
         else None
     )
-    speeds = _speed_tensor(scenes, device, dtype)
     model_states: Optional[torch.Tensor]
     human_states: Optional[torch.Tensor]
     if context.needs_states:
@@ -192,7 +195,7 @@ def score_navsim_batch(
         model_states, human_states = _simulate_pair(
             plan,
             model_input,
-            speeds,
+            _speed_tensor(scenes, device, dtype),
             prepared,
             config,
             dtype,
@@ -258,15 +261,7 @@ def _build_batch_context(
         and required_metrics.intersection(NAVSIM_COMPONENT_METRICS)
     )
     needs_states = bool(
-        required_metrics.intersection(
-            {
-                "no_at_fault_collisions",
-                "drivable_area_compliance",
-                "time_to_collision_within_bound",
-                "history_comfort",
-            }
-        )
-        or (config.version == "v1" and "history_comfort" in required_metrics)
+        required_metrics & (SIMULATED_METRICS - {"extended_comfort"})
         or (
             "extended_comfort" in required_metrics
             and any(value is not None for value in previous_plans or ())
@@ -353,11 +348,7 @@ def _speed_tensor(
     device: torch.device,
     dtype: torch.dtype,
 ) -> torch.Tensor:
-    return torch.as_tensor(
-        [float(ego_speed(scene.current_frame.ego_status)) for scene in scenes],
-        device=device,
-        dtype=dtype,
-    )
+    return torch.as_tensor([ego_speed(scene) for scene in scenes], device=device, dtype=dtype)
 
 
 def _previous_states(
@@ -420,9 +411,7 @@ def _previous_states(
         _dense_poses([plan for plan, _ in pairs], config), device=device, dtype=dtype
     )
     previous_speed = torch.as_tensor(
-        [float(ego_speed(scene.current_frame.ego_status)) for _, scene in pairs],
-        device=device,
-        dtype=dtype,
+        [ego_speed(scene) for _, scene in pairs], device=device, dtype=dtype
     )
     wheel_bases = [float(ego_wheel_base(scene)) for _, scene in pairs]
     previous_states_batch = _simulate(

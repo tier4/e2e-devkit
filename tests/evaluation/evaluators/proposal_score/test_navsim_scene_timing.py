@@ -11,6 +11,7 @@ from e2e_devkit.evaluation.evaluators.proposal_score.kernels.navsim import (
     _build_batch_context,
     _prepare_scene,
 )
+from e2e_devkit.evaluation.evaluators.proposal_score.scene_reference import ego_speed
 from e2e_devkit.evaluation.evaluators.proposal_score.scorer import T4NavSimScorer
 from e2e_devkit.evaluation.evaluators.proposal_score.types import T4NavSimScorerConfig
 from e2e_devkit.evaluation.evaluators.proposal_score.window_arrays import (
@@ -392,3 +393,57 @@ def test_v2_history_comfort_is_invariant_to_scene_translation_and_rotation():
         result = _history_comfort_rows(states[None], [history_poses(scene)], config)
         assert result.tolist() == [1]
     np.testing.assert_array_equal(transformed.ego.poses, recorded)
+
+
+def test_the_simulation_starts_at_the_speed_of_the_poses_not_the_recorded_velocity():
+    from tests.fixtures.open_loop import record
+
+    config = T4NavSimScorerConfig(device="cpu", version="v2")
+
+    def score(previous_mps, current_mps):
+        previous, current = record(), record(0.5)
+        previous.planning_scene.ego.velocities[:] = [previous_mps, 0.0]
+        current.planning_scene.ego.velocities[:] = [current_mps, 0.0]
+        return (
+            T4NavSimScorer(config)
+            .score(
+                current.planner_output,
+                current.planning_scene,
+                previous_plan=previous.planner_output,
+                previous_scene=previous.planning_scene,
+            )
+            .values
+        )
+
+    driven = score(5.0, 5.0)
+    assert driven["extended_comfort"] == 1
+    assert score(5.0, 2.0) == driven
+
+
+def test_ego_speed_is_the_last_pose_step_over_the_row_interval():
+    scene = scene_with_native_map()  # 0.5 m a row
+    assert ego_speed(scene) == pytest.approx(5.0)
+    scene.timestamps_ns *= 2
+    assert ego_speed(scene) == pytest.approx(2.5)
+    scene.ego.poses_3d[scene.current_index + 1 :, 0, 3] += 10.0
+    assert ego_speed(scene) == pytest.approx(2.5)
+
+
+@pytest.mark.parametrize("missing", ["row", "pose", "observation", "time"])
+def test_ego_speed_needs_both_poses_of_the_last_step(missing):
+    scene = scene_with_native_map()
+    before = scene.current_index - 1
+    message = "known pose on both"
+    if missing == "row":
+        scene = scene.slice_time(scene.current_index, len(scene.timestamps_ns))
+        message = "row before it"
+    elif missing == "pose":
+        scene.ego.poses_3d[before, 0, 3] = np.nan
+    elif missing == "observation":
+        scene.ego.available = np.arange(len(scene.timestamps_ns)) != before
+    else:
+        scene.ego.odometry_timestamps_ns = scene.timestamps_ns.copy()
+        scene.ego.odometry_timestamps_ns[before] -= 1
+        message = "aligned to Scene rows"
+    with pytest.raises(ValueError, match=message):
+        ego_speed(scene)
