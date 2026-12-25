@@ -86,7 +86,7 @@ class CameraSource(ABC):
     def __enter__(self) -> CameraSource:
         return self
 
-    def __exit__(self, *_exc_info) -> None:
+    def __exit__(self, *_exc_info: object) -> None:
         self.close()
 
 

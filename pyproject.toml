@@ -153,6 +153,7 @@ follow_imports = "silent"
 warn_unused_ignores = true
 warn_redundant_casts = true
 warn_unreachable = true
+disallow_untyped_defs = true
 # Same trees, same reason.
 exclude = [
     "e2e_devkit/vendor/",

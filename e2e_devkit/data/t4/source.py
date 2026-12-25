@@ -548,5 +548,5 @@ class SceneSource:
     def __enter__(self) -> "SceneSource":
         return self
 
-    def __exit__(self, *_exc_info) -> None:
+    def __exit__(self, *_exc_info: object) -> None:
         self.close()

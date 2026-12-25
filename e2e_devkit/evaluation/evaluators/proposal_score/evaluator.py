@@ -7,7 +7,7 @@ consecutive-plan state to those formulas.
 
 from __future__ import annotations
 
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 from t4scene import PlanningOutput, T4Scene
@@ -79,7 +79,7 @@ class ProposalScoreEvaluator(EpisodeEvaluator):
     #: Ego progress is measured against the recorded future, and the human filter scores it.
     reference = True
 
-    def __init__(self, config: T4NavSimScorerConfig | None = None, /, **settings) -> None:
+    def __init__(self, config: T4NavSimScorerConfig | None = None, /, **settings: Any) -> None:
         """The scorer's settings, as a ``T4NavSimScorerConfig`` or as its keywords."""
         if config is not None and settings:
             raise TypeError("give a config or its settings, not both")
