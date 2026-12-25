@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Optional, TypeVar
 
 from e2e_devkit.common.artifact_io import check_stamp, stamp, write_json_atomic
+from e2e_devkit.common.parallel import RANKS_SHARING_CPUS
 from e2e_devkit.common.provenance import devkit_stamp
 from e2e_devkit.common.validation import require_rank
 
@@ -180,9 +181,10 @@ class LocalDistributedLauncher:
     """Run `command` once per rank with `RANK`, `WORLD_SIZE` and `LOCAL_RANK` set.
 
     When `devices` is given, rank r sees only `devices[r]` (`CUDA_VISIBLE_DEVICES`); a device
-    listed k times runs k ranks. Every rank is pinned to its CPUs (`rank_cpus`), so `usable_cpus()`
-    in a rank counts those. After every rank succeeded, `merge()` runs. Rank logs and
-    the final status are under `output_dir/orchestration`.
+    listed k times runs k ranks. Every rank is pinned to its CPUs (`rank_cpus`); ranks that share
+    them are told how many they are, so `usable_cpus()` in a rank is its own share of the job's
+    CPUs. After every rank succeeded, `merge()` runs. Rank logs and the final status are under
+    `output_dir/orchestration`.
     """
 
     def __init__(
@@ -225,18 +227,19 @@ class LocalDistributedLauncher:
         write_json_atomic(status_dir / "run.json", result.as_dict())
         return result
 
+    def _ranks_sharing_device(self, rank: int) -> list[int]:
+        """`rank` and the other ranks on its device."""
+        if self.devices is None:
+            return [rank]
+        return [r for r in range(self.world_size) if self.devices[r] == self.devices[rank]]
+
     def rank_cpus(self, rank: int) -> set[int]:
         """The CPUs `rank` runs on: its `cpu_share`, and those of the ranks sharing its device.
 
-        Ranks on one device take turns on it and rarely need their CPUs at the same time, so each
-        uses the CPUs the others leave idle.
+        A rank runs no more threads than its share has CPUs (`usable_cpus()`), but they may run on
+        any CPU of the pool, so a rank that waits for the device leaves its CPUs to the others.
         """
-        device = None if self.devices is None else self.devices[rank]
-        sharing = [
-            other
-            for other in range(self.world_size)
-            if other == rank or (self.devices is not None and self.devices[other] == device)
-        ]
+        sharing = self._ranks_sharing_device(rank)
         return set().union(*(cpu_share(other, self.world_size) for other in sharing))
 
     def _environment(self, rank: int) -> dict[str, str]:
@@ -247,6 +250,12 @@ class LocalDistributedLauncher:
         }
         if self.devices is not None:
             environment["CUDA_VISIBLE_DEVICES"] = self.devices[rank]
+        sharing = len(self._ranks_sharing_device(rank))
+        if sharing > 1:
+            environment[RANKS_SHARING_CPUS] = str(sharing)
+            # Torch counts its threads from the affinity, which is all the ranks' CPUs.
+            if "OMP_NUM_THREADS" not in os.environ:
+                environment["OMP_NUM_THREADS"] = str(max(1, len(self.rank_cpus(rank)) // sharing))
         return environment
 
     def _run_rank(self, rank: int, command: Sequence[str]) -> RankLaunch:

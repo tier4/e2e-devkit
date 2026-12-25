@@ -114,6 +114,26 @@ def test_ranks_on_one_device_pool_their_cpus(tmp_path: Path, monkeypatch):
 
 
 @pytest.mark.skipif(len(os.sched_getaffinity(0)) < 2, reason="needs two CPUs to split")
+@pytest.mark.parametrize("devices", [["0", "1"], ["0", "0"]])
+def test_a_rank_sizes_its_threads_from_its_own_share(tmp_path: Path, monkeypatch, devices):
+    monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+    monkeypatch.delenv("LOCAL_WORLD_SIZE", raising=False)
+    code = (
+        "import os, pathlib, sys, torch; from e2e_devkit.common.parallel import usable_cpus;"
+        "pathlib.Path(sys.argv[1] + os.environ['RANK']).write_text("
+        "f'{usable_cpus()} {torch.get_num_threads()}')"
+    )
+    result = LocalDistributedLauncher(tmp_path / "run", world_size=2, devices=devices).run(
+        [sys.executable, "-c", code, str(tmp_path / "seen")]
+    )
+    assert result.status == "completed"
+    share = len(os.sched_getaffinity(0)) // 2
+    for rank in range(2):
+        usable, threads = map(int, (tmp_path / f"seen{rank}").read_text().split())
+        assert usable in (share, share + 1) and threads <= usable
+
+
+@pytest.mark.skipif(len(os.sched_getaffinity(0)) < 2, reason="needs two CPUs to split")
 def test_every_launched_rank_runs_on_its_share_of_the_cpus(tmp_path: Path):
     (tmp_path / "out").mkdir()
     code = (
