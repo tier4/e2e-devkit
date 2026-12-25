@@ -328,16 +328,23 @@ def _build_log(path: Path, record: Dict[str, Any]) -> Iterator[None]:
     # holding a header and nothing else.  An empty log is worse than no log --
     # it looks like a build that found nothing to say.  Raising the level here
     # is scoped to the devkit and restored on the way out, so a caller's own
-    # logging configuration survives the build unchanged.
+    # logging configuration survives the build unchanged.  What is printed keeps
+    # the level that was asked for (``-q``, ``-v``): the root's handlers drop
+    # what the package only passes on for the sidecar.
     package = logging.getLogger("e2e_devkit")
-    previous = package.level
-    package.setLevel(min(previous, logging.INFO) if previous else logging.INFO)
+    previous, asked = package.level, package.getEffectiveLevel()
+    printing = [(printer, printer.level) for printer in logging.getLogger().handlers]
+    package.setLevel(min(asked, logging.INFO))
+    for printer, level in printing:
+        printer.setLevel(max(level, asked))
     package.addHandler(handler)
     try:
         yield
     finally:
         package.removeHandler(handler)
         package.setLevel(previous)
+        for printer, level in printing:
+            printer.setLevel(level)
         handler.close()
 
 
