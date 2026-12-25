@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -163,6 +166,96 @@ def test_a_failed_rank_fails_the_run_and_skips_the_merge(tmp_path: Path):
     assert not result.succeeded and not merged
     assert [rank.status for rank in result.ranks] == ["completed", "failed"]
     assert result.ranks[1].returncode == 7 and "code 7" in result.ranks[1].error
+
+
+# A launcher that the test signals. Its merge says that it started and then does not end.
+LAUNCHER = """
+import pathlib, signal, sys, time
+from e2e_devkit.common import launch
+
+signal.signal(signal.SIGINT, signal.default_int_handler)  # a background shell ignores SIGINT
+launch._STOP_GRACE_S = 0.2
+run, world_size, rank, ignored = sys.argv[1:]
+if ignored:
+    signal.signal(getattr(signal, ignored), signal.SIG_IGN)  # as nohup does with SIGHUP
+merge = lambda: (pathlib.Path(run, "merging").touch(), time.sleep(30))
+launch.LocalDistributedLauncher(run, world_size=int(world_size)).run(
+    ["sh", "-c", rank], merge=None if ignored else merge
+)
+"""
+
+
+def _running(pid: int) -> bool:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def _wait_until(done, seconds: float = 20.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not done():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def _launcher(run: Path, world_size: int, rank: str, ignored: str = "") -> subprocess.Popen:
+    args = [str(run), str(world_size), rank, ignored]
+    return subprocess.Popen([sys.executable, "-c", LAUNCHER, *args])
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+def test_a_stopped_launcher_ends_its_ranks_and_their_children(tmp_path: Path, number):
+    # Each rank has a child and writes both process IDs; rank 0 and its child ignore SIGTERM.
+    rank = (
+        f"test $RANK = 0 && trap '' TERM; sleep 30 & echo $$ $! > {tmp_path}/new-$RANK;"
+        f" mv {tmp_path}/new-$RANK {tmp_path}/pids-$RANK; wait"
+    )
+    launcher, pids = _launcher(tmp_path / "run", 2, rank), []
+    try:
+        files = [tmp_path / f"pids-{r}" for r in range(2)]
+        _wait_until(lambda: all(file.exists() for file in files))
+        pids = [int(pid) for file in files for pid in file.read_text().split()]
+        launcher.send_signal(number)
+        assert launcher.wait(timeout=10) == -number
+        _wait_until(lambda: not any(map(_running, pids)), seconds=5)
+    finally:
+        launcher.kill()
+        launcher.wait()
+        for pid in filter(_running, pids):
+            os.kill(pid, signal.SIGKILL)
+    state = json.loads((tmp_path / "run" / "orchestration" / "run.json").read_text())
+    assert state["status"] == "failed" and state["stopped_by"] == number.name
+    assert [r["returncode"] for r in state["ranks"]] == [-signal.SIGKILL, -signal.SIGTERM]
+    assert all(number.name in r["error"] for r in state["ranks"])
+
+
+def test_a_launcher_stopped_during_the_merge_says_so(tmp_path: Path):
+    launcher = _launcher(tmp_path / "run", 1, "true")
+    try:
+        _wait_until((tmp_path / "run" / "merging").exists)
+        launcher.send_signal(signal.SIGTERM)
+        assert launcher.wait(timeout=10) == -signal.SIGTERM
+    finally:
+        launcher.kill()
+        launcher.wait()
+    state = json.loads((tmp_path / "run" / "orchestration" / "run.json").read_text())
+    assert state["status"] == "failed" and state["stopped_by"] == "SIGTERM"
+    assert state["ranks"][0]["status"] == "completed"
+
+
+def test_a_signal_that_the_launcher_ignores_stops_nothing(tmp_path: Path):
+    launcher = _launcher(tmp_path / "run", 1, f"touch {tmp_path}/up; sleep 0.3", "SIGHUP")
+    try:
+        _wait_until((tmp_path / "up").exists)
+        launcher.send_signal(signal.SIGHUP)
+        assert launcher.wait(timeout=10) == 0
+    finally:
+        launcher.kill()
+        launcher.wait()
+    state = json.loads((tmp_path / "run" / "orchestration" / "run.json").read_text())
+    assert state["status"] == "completed" and state["stopped_by"] is None
 
 
 def test_a_failed_merge_fails_the_run(tmp_path: Path):

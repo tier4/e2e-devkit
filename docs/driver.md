@@ -291,7 +291,9 @@ the observation can use it only at its recorded ego pose.
   The offence rules are `moving_mps` and `border_margin_m` above; the counting is `mining.mpd`.
 - `--launch-ranks N` runs N ranks, rank r on the r-th entry of `CUDA_VISIBLE_DEVICES` alone (a GPU
   listed k times runs k ranks), each writing under `<output-dir>/rank-<r>`, and merges them into
-  `<output-dir>/merged`; rank logs and status are under `<output-dir>/orchestration`. A launcher gives each rank
+  `<output-dir>/merged`; rank logs and status are under `<output-dir>/orchestration`. Stopping the command
+  (Ctrl-C, SIGTERM) stops its ranks too, and `orchestration/run.json` names the signal in `stopped_by`.
+  A launcher gives each rank
   `RANK`, `WORLD_SIZE` and `LOCAL_RANK`, which `--rank` and `--world-size` default from, so a rank can also be
   started by any other launcher, or by hand with those options. The rows are split into contiguous shares of
   the list order.
