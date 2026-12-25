@@ -19,6 +19,7 @@ from e2e_devkit.common.launch import (
     shard_bounds,
     write_rank_record,
 )
+from e2e_devkit.common.parallel import RANKS_SHARING_CPUS
 
 
 def test_rank_info_comes_from_the_launcher_environment():
@@ -118,6 +119,8 @@ def test_ranks_on_one_device_pool_their_cpus(tmp_path: Path, monkeypatch):
 def test_a_rank_sizes_its_threads_from_its_own_share(tmp_path: Path, monkeypatch, devices):
     monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
     monkeypatch.delenv("LOCAL_WORLD_SIZE", raising=False)
+    # As in a launcher that itself runs in a rank that shares its CPUs.
+    monkeypatch.setenv(RANKS_SHARING_CPUS, "3")
     code = (
         "import os, pathlib, sys, torch; from e2e_devkit.common.parallel import usable_cpus;"
         "pathlib.Path(sys.argv[1] + os.environ['RANK']).write_text("

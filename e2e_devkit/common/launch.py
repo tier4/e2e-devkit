@@ -242,20 +242,20 @@ class LocalDistributedLauncher:
         sharing = self._ranks_sharing_device(rank)
         return set().union(*(cpu_share(other, self.world_size) for other in sharing))
 
-    def _environment(self, rank: int) -> dict[str, str]:
+    def _environment(self, rank: int, cpus: set[int]) -> dict[str, str]:
+        """The variables `rank`, which runs on `cpus`, gets beside this process's."""
+        sharing = len(self._ranks_sharing_device(rank))
         environment = {
+            RANKS_SHARING_CPUS: str(sharing),
             "RANK": str(rank),
             "WORLD_SIZE": str(self.world_size),
             "LOCAL_RANK": str(rank),
         }
         if self.devices is not None:
             environment["CUDA_VISIBLE_DEVICES"] = self.devices[rank]
-        sharing = len(self._ranks_sharing_device(rank))
-        if sharing > 1:
-            environment[RANKS_SHARING_CPUS] = str(sharing)
-            # Torch counts its threads from the affinity, which is all the ranks' CPUs.
-            if "OMP_NUM_THREADS" not in os.environ:
-                environment["OMP_NUM_THREADS"] = str(max(1, len(self.rank_cpus(rank)) // sharing))
+        # Torch counts its threads from the affinity, which is all the ranks' CPUs.
+        if sharing > 1 and "OMP_NUM_THREADS" not in os.environ:
+            environment["OMP_NUM_THREADS"] = str(max(1, len(cpus) // sharing))
         return environment
 
     def _run_rank(self, rank: int, command: Sequence[str]) -> RankLaunch:
@@ -268,13 +268,11 @@ class LocalDistributedLauncher:
         # fork and exec, which can deadlock in a threaded parent.
         inherited = os.sched_getaffinity(0)
         try:
-            # Before pinning: the shares are of the CPUs this process may use, not of the rank's.
-            environment = {**os.environ, **self._environment(rank)}
             os.sched_setaffinity(0, cpus)
             with log_path.open("w", encoding="utf-8") as log:
                 returncode = subprocess.run(
                     list(command),
-                    env=environment,
+                    env={**os.environ, **self._environment(rank, cpus)},
                     stdout=log,
                     stderr=subprocess.STDOUT,
                     check=False,
