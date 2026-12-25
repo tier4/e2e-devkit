@@ -59,6 +59,27 @@ jobs:
           tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
           "$RUNNER_TEMP/actionlint" -color
 
+  # A documentation-only PR skips the jobs below; every other run tests the docs in its shards.
+  docs:
+    needs: plan
+    if: needs.plan.outputs.full == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: true
+          # Same sync as the Python shards, so it shares their cache.
+          cache-suffix: cpu-all-v1
+      - run: uv sync --locked --no-group torch-default --group ci-cpu --all-extras
+      - run: uv run --no-sync pytest -q -ra --strict-markers tests/test_doc_imports.py
+
   checks:
     needs: plan
     if: needs.plan.outputs.full == 'true'
@@ -184,7 +205,7 @@ jobs:
 
   ci:
     if: always()
-    needs: [plan, static, checks, package, ros, data]
+    needs: [plan, static, docs, checks, package, ros, data]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -199,11 +220,10 @@ jobs:
           full = results["plan"]["outputs"].get("full")
           if results["plan"]["result"] != "success" or full not in {"true", "false"}:
               raise SystemExit("CI job selection did not succeed")
+          skipped = {"docs"} if full == "true" else set(results) - {"plan", "static", "docs"}
           failed = [
               name for name, job in results.items()
-              if job["result"] != (
-                  "success" if full == "true" or name in {"plan", "static"} else "skipped"
-              )
+              if job["result"] != ("skipped" if name in skipped else "success")
           ]
           if failed:
               raise SystemExit(f"Required CI jobs did not succeed: {', '.join(failed)}")
