@@ -119,9 +119,7 @@ class TestTheRowViewBehavesLikeTheListItReplaces:
         assert self.view() != self.rows()[:-1]
 
     def test_centres_are_python_ints_not_numpy_scalars(self):
-        # The evaluation digest serialises rows through
-        # json.dumps(..., default=str); np.int32 would land as "0", not 0, and
-        # quietly reprint every score under a new digest.
+        # `json` cannot write an np.int32, so a row holding one could not be saved.
         scene, centre = self.view()[0]
         assert type(centre) is int, f"centre is {type(centre)!r}"
         assert type(scene) is str

@@ -161,9 +161,7 @@ class RowView(Sequence):
     """The rows of a run-encoded list, addressed without materialising them.
 
     It is a sequence of ``AnchorRef`` that can be indexed, sliced, iterated and compared. A row's
-    centre is a Python ``int``, never ``np.int32``: the evaluation digest is
-    ``fingerprint(list(rows))``, which serialises through ``json.dumps(..., default=str)``, and a
-    numpy scalar would land as ``"30"`` instead of ``30`` and change every ``data_digest``.
+    centre is a Python ``int``, never ``np.int32``, which ``json`` cannot write.
     """
 
     __slots__ = ("_centre", "_runs", "_scene_idx", "_scenes")

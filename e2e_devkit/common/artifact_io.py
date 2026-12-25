@@ -21,7 +21,8 @@ import json
 import os
 import secrets
 from contextlib import contextmanager, suppress
-from pathlib import Path
+from datetime import date
+from pathlib import Path, PurePath
 from typing import IO, Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
 
 import numpy as np
@@ -333,16 +334,31 @@ def json_value(value: Any, *, what: str, require_finite: bool = False) -> Any:
 
 
 def fingerprint(value: Any) -> str:
-    """Return a stable configuration fingerprint."""
+    """The SHA-256 of `value` as canonical JSON, the same in every process.
+
+    Paths and dates count as their text, NumPy and torch scalars and arrays as all their values.
+
+    :raises TypeError: for any other value that JSON cannot hold, such as a set or an object, whose
+        text differs between processes.
+    """
 
     encoded = json.dumps(
         value,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=True,
-        default=str,
+        default=_fingerprint_value,
     )
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _fingerprint_value(value: Any) -> Any:
+    """What `fingerprint` hashes for a value that JSON cannot hold."""
+    if isinstance(value, (PurePath, date)):
+        return str(value)
+    if hasattr(value, "tolist"):  # every element, where `str` abbreviates a large array
+        return value.tolist()
+    raise TypeError(f"cannot fingerprint a {type(value).__name__}")
 
 
 __all__ = [
