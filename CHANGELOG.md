@@ -20,6 +20,9 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- Camera frames decoded from mp4 are read-only, as frames from JPEG directories already are. One
+  array serves every window that reads a frame, so an edit in place used to change later reads; code
+  that edits a frame has to copy it first.
 
 ## 0.4.0 - 2026-12-23
 
