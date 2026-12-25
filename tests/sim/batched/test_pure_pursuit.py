@@ -88,7 +88,7 @@ def _drive(executor: PurePursuitExecutor, speed: float, steps: int, offset: floa
     ],
 )
 def test_the_plant_follows_the_reference_replay_on_fixed_inputs(case, speed, params) -> None:
-    """Pose and speed of every tick match the reference `advance` to 1e-8 (the golden file's precision)."""
+    """Pose and speed of every tick match the golden file to 1e-8, its precision."""
     executor = PurePursuitExecutor(VEHICLE, **params)
     got = _drive(executor, speed, len(GOLDEN[case]))
     want = np.array(GOLDEN[case])[:, [0, 1, 2, 3, 4]]
@@ -113,6 +113,26 @@ def test_the_autoware_controller_adds_half_the_planned_acceleration(planned: flo
         speeds.append(ego.speed)
     settled = (speeds[-1] - speeds[-11]) / (10 * DT)
     assert settled == pytest.approx(planned * (0.5 * ahead_s + 0.5), rel=0.05)
+
+
+def test_the_autoware_controller_brakes_for_a_stop_inside_its_look_ahead_distance() -> None:
+    """Braking at 1.5 m/s^2 from 3 m/s to a line 3 m ahead, the ego stops within 0.5 m of the line.
+
+    The look-ahead point is past the line from the start and stands, with no acceleration: only the
+    planned braking at the target stops the ego in time. Without it the ego runs over 2 m past.
+    """
+    speed, braking = 3.0, 1.5
+    line = speed**2 / (2 * braking)
+    t = np.arange(1, 81) * DT
+    ego = AutowareLongitudinal(speed=speed, accel=-braking, dt=DT)
+    driven = 0.0
+    for _ in range(100):
+        now = math.sqrt(2 * braking * max(line - driven, 0.0))  # the plan's speed at the ego
+        braked = np.minimum(t, now / braking)
+        distance = now * braked - 0.5 * braking * braked**2
+        driven += ego.follow(np.stack((distance, np.zeros_like(distance)), -1), accel_lag_s=0.2)
+    assert ego.speed == 0.0
+    assert driven == pytest.approx(line, abs=0.5)
 
 
 def _ahead(poses: torch.Tensor, offset: float) -> torch.Tensor:

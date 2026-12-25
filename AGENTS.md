@@ -59,7 +59,9 @@ A package imports only from lower layers, never up or sideways.
   `e2e_devkit/evaluation/evaluators/proposal_score/` and
   `e2e_devkit/evaluation/contacts/collisions.py`. People compare planners by them. A fix, a
   speed-up or a deletion leaves the scores the same. A change of the scores is its own PR, with a
-  before/after on real recordings. [VENDOR.md](VENDOR.md) gives the origins.
+  before/after comparison on
+  [public or generated data](#public-repository-keep-private-data-out).
+  [VENDOR.md](VENDOR.md) gives the origins.
 - **Do not reformat the files in `extend-exclude`** in `pyproject.toml`, so that they stay
   comparable with their source.
 
@@ -125,15 +127,29 @@ batched torch. Read [Performance](docs/performance.md) before you change such co
 - Update the docs in the same PR. Do not cut a README or docstring to make a diff smaller.
 - Each subject has one document, listed in [docs/README.md](docs/README.md); link to it instead of
   repeating it.
-- **Keep private data out** of code, docs, tests and PRs: recordings and their IDs, vehicle names,
-  internal paths, host names, personal details and unpublished results.
+
+## Public repository: keep private data out
+
+Everything here is public, including commits, branches, issues, PR descriptions, comments and
+attached images. This holds for people and coding agents.
+
+- **Never post results from private data**: scores, score differences, case counts, timings, plots
+  or logs. Compare on private data where it is internal, and post the numbers only there.
+- **In the PR, use public or generated data**: the CARLA recording
+  [CI downloads](docs/ci.md#test-data-and-gpu-coverage) or scenes from
+  [`tests/fixtures/scene.py`](tests/fixtures/scene.py). If neither shows the change, add a generated
+  scene or a test that does, and say so.
+- **Never post private details**: recordings and their IDs, camera images or maps from private
+  recordings, vehicle names, internal paths, host names, links to internal pages, or personal details.
+- Read the diff and the text of a commit, PR or comment for these before you post it. If you are not
+  sure that something is public, leave it out and ask.
 
 ## Before you say it is done
 
 1. The commands above pass, and you ran the changed code through its real entry point.
-2. If a metric or simulator output can change, you compared before and after on real recordings and
-   report the largest difference. Use the `t4e2e` commands with their defaults; numbers from your
-   own loop are not comparable.
+2. If a metric or simulator output can change, you compared before and after. In the PR, say what
+   changes and why, with numbers from public or generated data only. Use the `t4e2e` commands with
+   their defaults; numbers from your own loop are not comparable.
 3. If you changed code on a hot path, you measured it as [Performance](docs/performance.md#measuring)
    describes.
 4. You report what you did not run, and why.

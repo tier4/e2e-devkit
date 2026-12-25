@@ -153,8 +153,7 @@ judges the collisions. Such a case passes when both pass.
   (`no_lane_change`, `double_lane_change`, `not_a_lane_change`),
   `starts_in_target` or `no_blocking_vehicle`, the window needs fixing, not the
   model: these are decided on the first row or by the scene, which every run
-  shares. The scenario selector's preferred-lane checks
-  (validation-scenario-selector) start each case on the preferred lane, moving its
+  shares. When selecting scenes, start each case on the preferred lane, moving its
   start or leaving it out, and leave out lane changes whose route asks for none.
 
 The scene verdict is a three-state AND: any `false` gives `false`, else any
