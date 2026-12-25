@@ -290,11 +290,11 @@ the observation can use it only at its recorded ego pose.
   driven up to it; there is no stall offence; contacts are counted both at fault and whoever's fault.
   The offence rules are `moving_mps` and `border_margin_m` above; the counting is `mining.mpd`.
 - `--launch-ranks N` runs N ranks, rank r on the r-th entry of `CUDA_VISIBLE_DEVICES` alone (a GPU
-  listed k times runs k ranks; with `--device cpu` or without a GPU, any N runs on the CPU), each writing under `<output-dir>/rank-<r>`, and merges them into
+  listed k times runs k ranks), each writing under `<output-dir>/rank-<r>`, and merges them into
   `<output-dir>/merged`; rank logs and status are under `<output-dir>/orchestration`. A launcher gives each rank
   `RANK`, `WORLD_SIZE` and `LOCAL_RANK`, which `--rank` and `--world-size` default from, so a rank can also be
   started by any other launcher, or by hand with those options. The rows are split into contiguous shares of
-  the list order.
+  the list order. With `--device cpu`, or without a GPU, the ranks run on the CPU and N may be any number.
 - `--timing` adds up the wall time of each rollout stage (scoring and the route traces), synchronising the GPU
   around each stage, prints the table and writes it to `<output-dir>/timing_<rank>.json`.
 
