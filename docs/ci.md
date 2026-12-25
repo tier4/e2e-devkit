@@ -163,10 +163,10 @@ here and in `docs/tutorial.ipynb`, which downloads the same archive.
 
 The repository token has the `contents: read` permission needed to download
 the asset. The data job checks the pinned digest before extracting
-with Python's safe `data` filter and restores `T4E2E_TEST_ROOT` and the explicit
-closed-loop scene from the fixture. It runs the CPU tests marked `data` of the closed-loop rollout of
-the pinned scene, the list provenance, the NavSim versions on a recorded window and the tutorial notebook (the ROS bag
-tests are marked `data` too and run in the ROS job). Every selected test must pass without skips; ROS bag
+with Python's safe `data` filter and sets `T4E2E_TEST_ROOT`. It runs the CPU tests marked
+`data` of the closed-loop rollout of the pinned scene, the list provenance, the NavSim versions
+on a recorded window and the tutorial notebook (the ROS bag tests are marked `data` too and run
+in the ROS job). Every selected test must pass without skips; ROS bag
 tests run separately in the required ROS job.
 
 The required closed-loop smoke starts at the middle valid center and runs three

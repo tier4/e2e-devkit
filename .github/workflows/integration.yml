@@ -158,9 +158,6 @@ jobs:
           scene.relative_to(root.resolve())
           if not (scene / "t4scene/manifest.json").is_file():
               raise SystemExit("Test-data pack has no closed-loop fixture scene")
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write(f"T4E2E_REAL_SCENE={scene}\n")
-              env.write(f"T4E2E_REAL_ROOT={root}\n")
           PY
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
