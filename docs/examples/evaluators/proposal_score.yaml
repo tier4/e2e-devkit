@@ -3,7 +3,9 @@
 evaluators:
   epdms:
     type: proposal_score
-    version: v2  # v1 PDMS or v2 EPDMS; independent of prediction artifact version.
+    # v1 PDMS or v2 EPDMS; independent of prediction artifact version. Ported from NAVSIM:
+    # docs/scene-open-loop.md lists the differences.
+    version: v2
     # Selected output metrics, e.g. [score, extended_comfort, history_comfort];
     # null emits every metric of the version. score computes its component
     # dependencies even when they are not emitted.

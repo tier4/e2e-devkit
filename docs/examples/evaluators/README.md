@@ -42,7 +42,7 @@ need: an option left out takes the value shown here.
 | Trajectory | [prediction_error](prediction_error.yaml) | Displacement and heading errors |
 | Trajectory | [trajectory_hit](trajectory_hit.yaml) | Per-horizon hit rate: lateral and longitudinal offsets from the recorded pose within a speed-scaled tolerance |
 | Turn indicator | [turn_indicator](turn_indicator.yaml) | Pass: the predicted turn indicator is the expected one |
-| Proposal score | [proposal_score](proposal_score.yaml) | NAVSIM PDMS / EPDMS of the predicted trajectory |
+| Proposal score | [proposal_score](proposal_score.yaml) | PDMS / EPDMS of the predicted trajectory, ported from NAVSIM ([differences](../../scene-open-loop.md#differences-from-navsim)) |
 | Closed loop | [yield_crossing](yield_crossing.yaml) | Crossing order, PET and entry gap of targets; at-fault contacts; route |
 | Closed loop | [margin](margin.yaml) | Closest distance to the road users that count in a lane change, an avoidance or a pull-out; at-fault contacts |
 | Closed loop | [lead_departure](lead_departure.yaml) | Set-off behind a lead vehicle: neither before the lead nor long after it |
