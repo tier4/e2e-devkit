@@ -285,6 +285,10 @@ def merge_ranks(rank_dirs: Sequence[Path], output_dir: Path) -> dict:
     summary of every group and of all rows) and ``run.json``. A mining run also writes
     ``mined.jsonl`` and puts the pseudo MpD of its records (``mining.mpd``) in ``summary.json`` as
     ``mpd``. A run without mining removes a ``mined.jsonl`` an earlier run left there.
+
+    A lone rank merged into its own directory loses its ``segments_0.jsonl``, ``tdigests_0.jsonl``,
+    ``failures_0.csv`` and ``mined_0.jsonl`` once the report is written; a merge that fails before
+    that can be repeated.
     """
     # Two layouts: ranks merged into a directory of their own (`--launch-ranks`), or a lone
     # rank merged in place, whose traces are already where they belong.
@@ -329,12 +333,7 @@ def merge_ranks(rank_dirs: Sequence[Path], output_dir: Path) -> dict:
         profile, samples = _mined_samples(rank_dirs, mined)
     scope = records[0]["scope"]
     output_dir.mkdir(parents=True, exist_ok=True)
-    if any(in_place):
-        for name in ("segments_0.jsonl", "tdigests_0.jsonl", "failures_0.csv"):
-            (output_dir / name).unlink()
-        if mines:
-            (output_dir / "mined_0.jsonl").unlink()
-    else:
+    if not any(in_place):
         _publish_traces(traces, output_dir)
     write_text_atomic(
         output_dir / "segments.jsonl", "".join(json.dumps(r, default=float) + "\n" for r in rows)
@@ -365,6 +364,10 @@ def merge_ranks(rank_dirs: Sequence[Path], output_dir: Path) -> dict:
             "num_failed": len(failures),
         },
     )
+    if any(in_place):
+        # Last: until the report is complete, these are the only copy of the rollout.
+        for name in ("segments_0.jsonl", "tdigests_0.jsonl", "failures_0.csv", "mined_0.jsonl"):
+            (output_dir / name).unlink(missing_ok=True)
     return summary
 
 
