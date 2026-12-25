@@ -1182,6 +1182,26 @@ def test_invalid_config_allows_retry_in_same_output_directory(tmp_path):
     assert main(args) == 0
 
 
+@pytest.mark.parametrize("bug", [KeyError("ade"), TypeError("a bug"), ValueError("a bug")])
+def test_an_error_while_scoring_keeps_its_traceback(tmp_path, monkeypatch, bug):
+    """Only what the user gave is refused in one line; an error in the scoring code is not theirs."""
+    writer = EvaluationRunWriter(tmp_path / "run")
+    writer.append(window())
+    index = writer.finish()
+    config = tmp_path / "metrics.yaml"
+    config.write_text(json.dumps({"evaluators": DISPLACEMENT}))
+    output = tmp_path / "scores"
+
+    def broken(*args, **kwargs):
+        raise bug
+
+    monkeypatch.setattr(EvaluationRunner, "evaluate", broken)
+    args = ["evaluate", "--run", str(index), "--config", str(config), "--output-dir", str(output)]
+    with pytest.raises(type(bug)):
+        main(args)
+    assert not output.exists()  # free for the next try
+
+
 def test_rejected_observation_stream_cannot_contribute_to_drive_metrics():
     """A producer can reject the snapshots without rejecting the executed drive."""
     sample = window()
