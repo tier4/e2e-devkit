@@ -235,6 +235,14 @@ def test_metadata_commands_work_with_a_standalone_parser(tmp_path, monkeypatch, 
 
 
 @pytest.fixture
+def job(tmp_path):
+    """A job config for a launcher to read; no rank is started on it."""
+    path = tmp_path / "job.yaml"
+    path.write_text("{}")
+    return str(path)
+
+
+@pytest.fixture
 def relaunched(monkeypatch):
     """The command lines `--launch-ranks` starts, without starting them."""
     from e2e_devkit.common.launch import DistributedLaunchResult, LocalDistributedLauncher
@@ -250,10 +258,12 @@ def relaunched(monkeypatch):
 
 
 @pytest.mark.parametrize("option", [["--rank", "0"], ["--world-size=1"]])
-def test_launch_ranks_refuses_an_explicit_rank_or_world_size(relaunched, tmp_path, option, capsys):
+def test_launch_ranks_refuses_an_explicit_rank_or_world_size(
+    relaunched, job, tmp_path, option, capsys
+):
     args = [
         "evaluate-closed-loop",
-        "job.yaml",
+        job,
         "--output-dir",
         str(tmp_path),
         "--launch-ranks",
@@ -266,7 +276,7 @@ def test_launch_ranks_refuses_an_explicit_rank_or_world_size(relaunched, tmp_pat
 
 @pytest.mark.parametrize(("rows", "code"), [("", 0), ("route-a,RuntimeError('x')\n", 1)])
 def test_launched_closed_loop_exits_1_when_the_merged_failures_list_a_route(
-    monkeypatch, tmp_path, rows, code
+    monkeypatch, job, tmp_path, rows, code
 ):
     from e2e_devkit.common.launch import DistributedLaunchResult, LocalDistributedLauncher
 
@@ -282,7 +292,7 @@ def test_launched_closed_loop_exits_1_when_the_merged_failures_list_a_route(
     monkeypatch.setattr("e2e_devkit.evaluation.closed_loop.job.merge_ranks", merge_ranks)
     args = [
         "evaluate-closed-loop",
-        "job.yaml",
+        job,
         "--output-dir",
         str(tmp_path),
         "--launch-ranks",
@@ -292,13 +302,13 @@ def test_launched_closed_loop_exits_1_when_the_merged_failures_list_a_route(
 
 
 @pytest.mark.parametrize("flag", ["-v", "-q"])
-def test_launched_ranks_log_at_the_level_the_launcher_was_given(relaunched, tmp_path, flag):
+def test_launched_ranks_log_at_the_level_the_launcher_was_given(relaunched, job, tmp_path, flag):
     # The ranks are not started, so stand in for the clean merge the exit code reads.
     (tmp_path / "merged").mkdir()
     (tmp_path / "merged" / "failures.csv").write_text("route,error\n")
     args = [
         "evaluate-closed-loop",
-        "job.yaml",
+        job,
         "--output-dir",
         str(tmp_path),
         "--launch-ranks",

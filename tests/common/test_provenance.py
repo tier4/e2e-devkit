@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from e2e_devkit.common import provenance
+from e2e_devkit.common.errors import DevkitError
 from e2e_devkit.data.t4.datalists import load_data_list
 from tests.fixtures.datalist import identified
 
@@ -163,7 +164,7 @@ class TestRefusingADirtyTree:
         from e2e_devkit.common.provenance import ALLOW_DIRTY_ENV, refuse_dirty_tree
 
         monkeypatch.delenv(ALLOW_DIRTY_ENV, raising=False)
-        with pytest.raises(RuntimeError) as caught:
+        with pytest.raises(DevkitError) as caught:
             refuse_dirty_tree(
                 {"devkit": {"commit": "abc1234", "dirty": True}}, artifact="lists/x.json"
             )

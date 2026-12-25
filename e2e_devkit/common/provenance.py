@@ -24,6 +24,8 @@ from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence
 
+from e2e_devkit.common.errors import DevkitError
+
 #: Where the installed package sits.  ``parents[2]`` is the working tree root
 #: for an editable install -- the layout is ``<root>/e2e_devkit/common/`` --
 #: and for a wheel it is the site-packages directory, which is not a repository
@@ -126,7 +128,7 @@ def refuse_dirty_tree(record: Dict[str, Any], *, artifact: str) -> None:
 
     :param record: as returned by :func:`build_provenance`.
     :param artifact: what is about to be written, for the message.
-    :raises RuntimeError: when the tree is dirty and the waiver is not set.
+    :raises DevkitError: when the tree is dirty and the waiver is not set.
     """
 
     devkit = record.get("devkit") or {}
@@ -141,7 +143,7 @@ def refuse_dirty_tree(record: Dict[str, Any], *, artifact: str) -> None:
             devkit.get("commit"),
         )
         return
-    raise RuntimeError(
+    raise DevkitError(
         f"refusing to write {artifact} from a dirty working tree: commit "
         f"{devkit.get('commit')} would be stamped into it, and it does not "
         "describe the code that is running. Commit or stash first -- an "

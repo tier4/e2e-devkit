@@ -13,6 +13,7 @@ import numpy as np
 import numpy.typing as npt
 import torch
 
+from e2e_devkit.common.errors import from_settings
 from e2e_devkit.common.timestamps import ns_to_s, s_to_ns
 from e2e_devkit.common.validation import require_float, require_int
 from e2e_devkit.data.scene_times import scene_step_s
@@ -128,7 +129,11 @@ class LeadDepartureEvaluator(EpisodeEvaluator):
     def __init__(self, config: LeadDepartureConfig | None = None, **parameters: Any) -> None:
         if config is not None and parameters:
             raise ValueError("pass either a LeadDepartureConfig or its parameters, not both")
-        self.config = LeadDepartureConfig(**parameters) if config is None else config
+        self.config = (
+            from_settings(LeadDepartureConfig, parameters, "lead_departure")
+            if config is None
+            else config
+        )
 
     @property
     def episode_requirements(self) -> EpisodeEvaluatorRequirements:

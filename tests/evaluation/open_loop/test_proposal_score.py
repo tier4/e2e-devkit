@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from e2e_devkit.cli import main as cli_main
+from e2e_devkit.common.errors import DevkitError
 from e2e_devkit.evaluation.base.episode_evaluator import (
     EpisodeEvaluator,
     EpisodeEvaluatorRequirements,
@@ -177,7 +178,7 @@ def test_comfort_history_after_a_failed_window(tmp_path, monkeypatch, failure):
 def test_invalid_yaml_and_unsupported_evaluators_fail_before_opening_source(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="observation_interval_s"):
         build_evaluators({"bad": {"type": "proposal_score", "observation_interval_s": 0}})
-    with pytest.raises(TypeError, match="unexpected keyword"):
+    with pytest.raises(DevkitError, match="unexpected keyword"):
         build_evaluators({"bad": {"type": "proposal_score", "unknown": 1}})
 
     class Unsupported(EpisodeEvaluator):

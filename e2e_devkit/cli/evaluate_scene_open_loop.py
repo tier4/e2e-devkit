@@ -12,13 +12,14 @@ from e2e_devkit.cli.options import (
     print_json,
     rank_of,
 )
+from e2e_devkit.common.errors import from_settings
 
 
 def _run(settings: dict[str, Any], action: str) -> dict:
     from e2e_devkit.evaluation.open_loop import job
     from e2e_devkit.evaluation.open_loop.config import SceneOpenLoopConfig
 
-    config = SceneOpenLoopConfig(**settings)
+    config = from_settings(SceneOpenLoopConfig, settings, "the job config")
     if action == "merge":
         return job.merge(config)
     return job.run(config)
@@ -59,4 +60,6 @@ def run(args: argparse.Namespace) -> int:
 def _validate(settings: dict[str, Any], ranks: int) -> None:
     from e2e_devkit.evaluation.open_loop.config import SceneOpenLoopConfig
 
-    SceneOpenLoopConfig(**{**settings, "rank": 0, "world_size": ranks})
+    from_settings(
+        SceneOpenLoopConfig, {**settings, "rank": 0, "world_size": ranks}, "the job config"
+    )

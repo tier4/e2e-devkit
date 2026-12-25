@@ -6,6 +6,8 @@ import os
 
 import torch
 
+from e2e_devkit.common.errors import DevkitError
+
 
 def resolve_device(name: str | torch.device = "auto") -> torch.device:
     """The torch device `name` names, with a GPU always carrying its index.
@@ -18,7 +20,7 @@ def resolve_device(name: str | torch.device = "auto") -> torch.device:
     visible GPU per process). Resolve on the thread that binds the device, and hand the result to
     other threads.
 
-    :raises ValueError: for a name that is not a torch device, and for a GPU when CUDA is not
+    :raises DevkitError: for a name that is not a torch device, and for a GPU when CUDA is not
         available.
     """
     text = str(name)
@@ -29,11 +31,13 @@ def resolve_device(name: str | torch.device = "auto") -> torch.device:
     try:
         device = torch.device(text)
     except RuntimeError as error:
-        raise ValueError(f"{text!r} is not a torch device") from error
+        raise DevkitError(f"{text!r} is not a torch device") from error
     if device.type != "cuda":
         return device
     if not torch.cuda.is_available():
-        raise ValueError(f"device {text!r} needs CUDA, which is not available; use 'auto' or 'cpu'")
+        raise DevkitError(
+            f"device {text!r} needs CUDA, which is not available; use 'auto' or 'cpu'"
+        )
     if text != "cuda":
         return device
     rank = os.environ.get("LOCAL_RANK", "")

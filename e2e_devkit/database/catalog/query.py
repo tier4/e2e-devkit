@@ -21,10 +21,14 @@ from __future__ import annotations
 
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
 
+from e2e_devkit.common.errors import DevkitError
 from e2e_devkit.database.catalog.publish import read_manifest, resolve
 from e2e_devkit.database.catalog.schema import TABLES
+
+if TYPE_CHECKING:
+    import duckdb
 
 __all__ = [
     "TRAINABLE_DERIVED",
@@ -157,6 +161,15 @@ class Catalog:
             ") = 1"
         )
 
+    def _run(self, statement: str, params: _Params) -> duckdb.DuckDBPyConnection:
+        """Run a statement; one DuckDB refuses is refused with the first line of its error."""
+        import duckdb
+
+        try:
+            return self._db.execute(statement, _bind(params))
+        except duckdb.Error as error:
+            raise DevkitError(str(error).partition("\n")[0]) from error
+
     def rows(self, statement: str, params: _Params = ()) -> list[dict]:
         """Run a statement and return dict rows.
 
@@ -165,7 +178,7 @@ class Catalog:
         by name.
         """
 
-        cursor = self._db.execute(statement, _bind(params))
+        cursor = self._run(statement, params)
         names = [description[0] for description in cursor.description]
         return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
 
@@ -183,12 +196,12 @@ class Catalog:
         write faster than anyone can wrap it.
         """
 
-        return self._db.execute(statement, _bind(params)).fetchall()
+        return self._run(statement, params).fetchall()
 
     def columns(self, statement: str, params: _Params = ()) -> list[str]:
         """:return: the column names ``statement`` would produce."""
 
-        cursor = self._db.execute(statement, _bind(params))
+        cursor = self._run(statement, params)
         return [description[0] for description in cursor.description]
 
     def scenes(

@@ -6,6 +6,7 @@ from dataclasses import asdict, is_dataclass
 from typing import Any
 
 from e2e_devkit.common.artifact_io import fingerprint, json_value
+from e2e_devkit.common.errors import check_arguments
 from e2e_devkit.common.launch import EXECUTION_SETTINGS
 from e2e_devkit.common.provenance import devkit_stamp
 from e2e_devkit.evaluation.evaluators.builders import (
@@ -32,6 +33,7 @@ def resolved_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
     cls = evaluator_class(kind)
     parameters = inspect.signature(cls).parameters.values()
     if not any(p.kind is p.VAR_KEYWORD or p.name == "config" for p in parameters):
+        check_arguments(cls, settings, kind)
         bound = inspect.signature(cls).bind(**settings)
         bound.apply_defaults()
         resolved = dict(bound.arguments)

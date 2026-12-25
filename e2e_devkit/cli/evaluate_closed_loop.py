@@ -38,6 +38,7 @@ def run(args: argparse.Namespace) -> int:
     from e2e_devkit.common.timing import StageTimer
     from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
 
+    config = job_config(args.config)  # before any rank starts
     if args.launch_ranks is not None:
         launched = launch_ranks(
             args,
@@ -51,7 +52,7 @@ def run(args: argparse.Namespace) -> int:
     info = rank_of(args)
     device = device_of(args)
     timer = StageTimer(args.timing, device)
-    source, rules = build_job(job_config(args.config), str(device))
+    source, rules = build_job(config, str(device))
     rank_dir = info.directory(args.output_dir)
     run_rank(source, rules, rank_dir, info.rank, info.world_size, timer=timer)
     if args.timing:

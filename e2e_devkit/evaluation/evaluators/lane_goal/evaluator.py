@@ -95,6 +95,7 @@ from shapely.geometry import Point, Polygon
 from t4scene.data.map import MapData
 
 from e2e_devkit.common.devices import resolve_device
+from e2e_devkit.common.errors import from_settings
 from e2e_devkit.common.validation import require_float
 from e2e_devkit.data.scene_times import scene_step_s
 from e2e_devkit.evaluation.base.episode_evaluator import (
@@ -475,7 +476,9 @@ class LaneGoalEvaluator(EpisodeEvaluator):
     def __init__(self, config: LaneGoalConfig | None = None, **parameters: Any) -> None:
         if config is not None and parameters:
             raise ValueError("pass either a LaneGoalConfig or its parameters, not both")
-        self.config = LaneGoalConfig(**parameters) if config is None else config
+        self.config = (
+            from_settings(LaneGoalConfig, parameters, "lane_goal") if config is None else config
+        )
 
     @property
     def episode_requirements(self) -> EpisodeEvaluatorRequirements:

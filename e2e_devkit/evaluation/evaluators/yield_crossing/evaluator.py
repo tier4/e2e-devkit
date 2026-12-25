@@ -64,6 +64,7 @@ from t4scene import T4Scene
 from t4scene.data.map import MapData
 
 from e2e_devkit.common.devices import resolve_device
+from e2e_devkit.common.errors import from_settings
 from e2e_devkit.common.validation import (
     require_float,
     require_int,
@@ -378,7 +379,11 @@ class YieldCrossingEvaluator(EpisodeEvaluator):
     def __init__(self, config: YieldCrossingConfig | None = None, **parameters: Any) -> None:
         if config is not None and parameters:
             raise ValueError("pass either a YieldCrossingConfig or its parameters, not both")
-        self.config = YieldCrossingConfig(**parameters) if config is None else config
+        self.config = (
+            from_settings(YieldCrossingConfig, parameters, "yield_crossing")
+            if config is None
+            else config
+        )
 
     @property
     def episode_requirements(self) -> EpisodeEvaluatorRequirements:

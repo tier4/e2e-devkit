@@ -27,6 +27,8 @@ from t4scene.data.tags import normalize_tags
 from t4scene.data.timestamps import as_int64
 from t4scene.protobuf import t4_scene_pb2
 
+from e2e_devkit.common.errors import DevkitError, refusing
+
 __all__ = [
     "TAG_SET_FORMAT",
     "TAG_SET_VERSION",
@@ -190,17 +192,18 @@ def write_tag_set(path: str | Path, tag_set: TagSet) -> None:
 
 def read_tag_set(path: str | Path) -> TagSet:
     """One validated tag set file."""
-    return TagSet.from_json(json.loads(Path(path).read_text()))
+    with refusing(path):
+        return TagSet.from_json(json.loads(Path(path).read_text()))
 
 
 def read_tag_sets(path: str | Path) -> list[TagSet]:
     """Every ``*.json`` under ``path`` as a validated TagSet, in path order.
 
-    :raises ValueError: when ``path`` holds none, or a file is not a tag set.
+    :raises DevkitError: when ``path`` holds none, or a file is not a tag set.
     """
     files = sorted(Path(path).rglob("*.json"))
     if not files:
-        raise ValueError(f"{path} holds no tag set (*.json)")
+        raise DevkitError(f"{path} holds no tag set (*.json)")
     return [read_tag_set(f) for f in files]
 
 
