@@ -102,6 +102,7 @@ A data list is built from a catalog only (`t4e2e datalist --catalog PATH`). `--w
 - **Tags are time intervals, not permanent scene-row references.** They are resolved by time span during a build, onto the scenes of their own vehicle only; `scene_tag` stores that derived mapping, and the tag directories are in the manifest.
 - **Cross-store links are application joins.** SQLite cannot enforce a foreign key into Parquet. Authored records may intentionally refer to scenes absent from the currently queried dataset.
 - **Catalogs record absolute input paths.** Refresh uses the recorded dataset, globs and tag directories from any working directory.
+- **`catalog check` compares each table with the manifest.** It reports a table whose files cannot be opened, or that holds another number of rows than the build recorded.
 - **Prune checks snapshot identity.** It removes only published snapshots whose names and manifests identify them as versions of the given catalog pointer. It preserves the version the pointer currently serves.
 - **Query snapshots are not live subscriptions.** Reattach/reopen as appropriate to see later authored changes. Use explicit catalog versions and selection identities for reproducibility.
 
