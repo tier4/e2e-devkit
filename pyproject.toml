@@ -24,9 +24,9 @@ authors = [{ name = "TIER IV, Inc." }]
 dynamic = ["version"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "numpy>=1.24",
+    "numpy>=1.26",
     # Reads the YAML configs (evaluation runners, closed-loop jobs) and artifacts.
-    "pyyaml>=6",
+    "pyyaml>=6.0.1",
     # Drop-in Rust reimplementation of the Lanelet2 Python API: `import lanelet2`
     # unchanged, one wheel, no Boost/GeographicLib. It also ships the Autoware
     # regulatory-element extension as `autoware_lanelet2_extension_python`. 1.3.0
@@ -35,15 +35,17 @@ dependencies = [
     # 13.0.0 fixes the image decoder vulnerabilities (GHSA-8g5g-8vmr-9782 and others).
     "pillow>=13.0.0",
     # Track association (linear_sum_assignment) and the comfort metrics' Savitzky-Golay filters.
-    "scipy>=1.10",
+    "scipy>=1.11.2",
     # The catalog is Parquet files that DuckDB queries; neither is optional to it.
-    "duckdb>=1.1",
+    # Before 1.2, `greatest` over columns returns NULL when the first of them is NULL.
+    "duckdb>=1.2",
     "pyarrow>=17",
-    "shapely>=2.0",
+    # 2.1 adds `orient_polygons`.
+    "shapely>=2.1",
     # Stable T4Scene API and wire contract.
     "t4scene[maps,tensor] @ git+https://github.com/tier4/T4Scene.git@v1.1.0",
-    "zstandard>=0.21",
-    "torch>=2.1",
+    "zstandard>=0.22",
+    "torch>=2.2",
     # PyTorch uses filelock. Keep the security floor in the wheel metadata.
     "filelock>=4.3.0",
 ]
@@ -53,9 +55,9 @@ t4e2e = "e2e_devkit.cli:main"
 
 [project.optional-dependencies]
 # The validation callbacks (training/plan_score.py, plan_viz.py) are Lightning
-# callbacks; nothing else needs Lightning.
+# callbacks; nothing else needs Lightning. 2.6.6 fixes GHSA-qqmf-gpg7-g8gw.
 training = [
-    "pytorch-lightning>=2.0",
+    "pytorch-lightning>=2.6.6",
 ]
 closed-loop = [
     "tdigest>=0.5.2.2",
@@ -74,7 +76,7 @@ dev = [
     "setuptools-scm>=8",
 ]
 # Source selectors only; neither group is published as a package extra.
-torch-default = ["torch>=2.1"]
+torch-default = ["torch>=2.2"]
 ci-cpu = ["torch==2.14.0+cpu"]
 
 [tool.uv]
