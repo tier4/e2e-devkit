@@ -1144,6 +1144,38 @@ def test_a_batch_whose_rollout_raises_fails_only_the_bad_row(tmp_path, monkeypat
     assert sizes[0] == 5 and len(sizes) > 2
 
 
+def test_a_failed_rollout_counts_against_the_pass_rate_of_all_routes(tmp_path, monkeypatch):
+    pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
+    from e2e_devkit.evaluation.closed_loop import job as closed_loop_job
+    from e2e_devkit.evaluation.closed_loop import rollout
+    from e2e_devkit.evaluation.closed_loop.summary import PASS_CHECKS
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing = tmp_path / "list.json"
+    closed_loop_listing(tmp_path, 4).write(listing)
+    config = {
+        "input": {"data_list": str(listing)},
+        "driver": {"factory": "e2e_devkit.drivers.constant_velocity:constant_velocity_driver"},
+        "simulator": {"goal_reach_m": 0.5, "episode_s": 0.4},
+        "pass_conditions": {"default": dict.fromkeys(PASS_CHECKS, False)},
+    }
+    source, rules = closed_loop_job.build_job(config, "cpu")
+    bad = source.rows(0, 1)[2]
+    real = rollout.roll_out_scenes
+
+    def roll_out(driver, episodes, *args, **kwargs):
+        if any(episode.first_row == bad.start_row for episode in episodes):
+            raise RuntimeError("bad row")
+        return real(driver, episodes, *args, **kwargs)
+
+    monkeypatch.setattr(rollout, "roll_out_scenes", roll_out)
+    closed_loop_job.run_rank(source, rules, tmp_path / "rank", 0, 1)
+    total = closed_loop_job.merge_ranks([tmp_path / "rank"], tmp_path / "merged")["all"]
+
+    assert (total["n_segments"], total["failed_routes"]) == (3, 1)
+    assert (total["pass_rate"], total["pass_rate_of_all_routes"]) == (1.0, 0.75)
+
+
 def test_interval_uses_actual_range_grid_and_an_exclusive_stop(tmp_path):
     from t4scene import SceneMetadata, T4Scene
 

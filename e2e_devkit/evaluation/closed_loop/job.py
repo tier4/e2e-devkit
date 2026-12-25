@@ -271,9 +271,16 @@ def _pooled_summary(
         summaries[group] = summarize(
             mine, [digests[row["route"]] for row in mine if row["route"] in digests]
         )
+    total = groups_manifest(list(summaries.values()))
+    routes = total["n_segments"] + failed
     return {
         "groups": summaries,
-        "all": {**groups_manifest(list(summaries.values())), "failed_routes": failed},
+        # A failed rollout has no row, so `pass_rate` leaves it out; over all routes it did not pass.
+        "all": {
+            **total,
+            "failed_routes": failed,
+            "pass_rate_of_all_routes": total["n_pass_segments"] / routes if routes else None,
+        },
         "elapsed_sec": max(record["elapsed_sec"] for record in records),
     }
 
