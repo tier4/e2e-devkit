@@ -16,6 +16,7 @@ from e2e_devkit.evaluation.evaluators.proposal_score.kernels.areas import ego_ar
 from e2e_devkit.evaluation.contacts.collisions import (
     TrackTensors,
     no_at_fault_collision_torch,
+    ttc_projection_steps,
     ttc_torch,
 )
 from e2e_devkit.evaluation.evaluators.proposal_score.kernels.geometry import (
@@ -149,6 +150,9 @@ def contact_metrics(
 ) -> tuple[torch.Tensor, torch.Tensor]:  # no-at-fault collision [B], time to collision [B]
     """Score each item's plan in its own window.
 
+    Time to collision is judged at each pose whose whole projection has observed rows, and is NaN
+    without such a pose.
+
     The geometry is per window; the collision kernels then run once per group of items with the
     same number of reachable tracks and the same kind of ``area_known``, so no item is padded:
     unknown map-dependent contacts cannot settle a track.
@@ -162,7 +166,7 @@ def contact_metrics(
         key = (geometry.tracks.corners.shape[-3], known is None)
         groups.setdefault(key, []).append(index)
     nc = torch.empty(len(geometries), dtype=simulated.dtype, device=simulated.device)
-    ttc = torch.empty_like(nc)
+    ttc = torch.full_like(nc, float("nan"))
     for rows in groups.values():
         members = [geometries[row] for row in rows]
         tracks = TrackTensors(
@@ -181,13 +185,16 @@ def contact_metrics(
         nc[rows] = no_at_fault_collision_torch(
             corners, states, fault_area, tracks, area_known=known
         )[:, 0].to(simulated.dtype)
+        judged = tracks.valid.shape[-2] - ttc_projection_steps(interval_s)[-1]
+        if judged <= 0:
+            continue
         ttc[rows] = ttc_torch(
-            corners,
-            states,
-            fault_area,
-            torch.stack([m.in_intersection for m in members]),
+            corners[:, :, :judged],
+            states[:, :, :judged],
+            fault_area[:, :, :judged],
+            torch.stack([m.in_intersection for m in members])[:, :, :judged],
             tracks,
             interval_s,
-            area_known=known,
+            area_known=None if known is None else known[:, :, :judged],
         )[:, 0].to(simulated.dtype)
     return nc, ttc

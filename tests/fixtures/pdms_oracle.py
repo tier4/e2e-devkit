@@ -309,10 +309,10 @@ class OracleScorer:
         labels: list[np.ndarray] = []
         tokens: list[list[str]] = []
         if needs_annotations:
-            # TTC needs up to one second of observations beyond the final plan pose.
+            # v1's TTC needs up to one second of observations beyond the final plan pose.
             observed = self.config.num_steps + (
                 ttc_projection_steps(self.config.interval_s)[-1] + 1
-                if "time_to_collision_within_bound" in required
+                if "time_to_collision_within_bound" in required and self.config.version == "v1"
                 else 1
             )
             # The scorer's checks of the window, then the rows converted one by one: the oracle
@@ -385,9 +385,13 @@ class OracleScorer:
             )
         if "time_to_collision_within_bound" in required:
             length, width, center_offset = ego_footprint(scene.current_frame)
+            judged = scoring_states(frame, _require_states(states))
+            if self.config.version == "v2":
+                # NavSim v2 projects only from the poses whose projection ends within the horizon.
+                judged = judged[: -ttc_projection_steps(self.config.interval_s)[-1]]
             values["time_to_collision_within_bound"] = float(
                 formulas.time_to_collision(
-                    scoring_states(frame, _require_states(states)),
+                    judged,
                     boxes,
                     length,
                     width,

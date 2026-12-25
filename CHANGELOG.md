@@ -20,6 +20,9 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- `proposal_score` with `version: v2` projects time to collision only from the poses whose projection
+  ends within the horizon, as NAVSIM v2 does. A plan can no longer fail for a road user it would reach
+  after the horizon, and the Scene needs 40 future rows instead of 49. `version: v1` is unchanged.
 
 ## 0.4.0 - 2026-12-23
 

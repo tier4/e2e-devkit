@@ -594,10 +594,10 @@ def time_to_collision(
     Unknown lateral contacts cannot retire a track; ahead contacts still count.
     No-contact projections are safe; only entirely undecidable projections return NaN.
 
-    Every ego state is evaluated, including the final planned pose. The
-    observation therefore extends beyond the proposal by the maximum projection
-    offset. At dt=0.1 it needs len(ego_states)+9 rows; other steps use the
-    corresponding one-second lookahead on their own grid.
+    Every given ego state is evaluated. v1.1 judges all of them, so the
+    observation extends beyond the proposal by the maximum projection offset:
+    at dt=0.1 it needs len(ego_states)+9 rows. v2 judges only the states whose
+    projection ends within the proposal; its caller leaves out the others.
     """
     from e2e_devkit.geometry.angles import yaw_to_cos_sin
 
