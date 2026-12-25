@@ -50,7 +50,8 @@ The mutually exclusive `torch-default` and `ci-cpu` groups select PyPI and
 the explicit PyTorch CPU index respectively. They are development groups,
 not published extras. The default group, package requirements and existing
 extras keep the normal PyPI runtime. CPU Torch is pinned to the same upstream
-version as the default lock. The package job installs registry dependencies with
+version as the default lock, so update both by hand; Dependabot updates the other Python
+dependencies in `uv.lock` weekly. The package job installs registry dependencies with
 hashes from the lockfile and resolves T4Scene from the release tag pinned in the devkit
 wheel metadata. Both runtime and package jobs fetch the pinned SDK from its public
 HTTPS Git URL.
