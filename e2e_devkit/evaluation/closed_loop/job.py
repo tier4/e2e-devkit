@@ -205,7 +205,7 @@ def run_rank(
             row["group"] = job.key
             order = position[(job.key, job.entry.route_id)]
             digest = json.dumps(sidecar, default=float) if len(sidecar) > 1 else None
-            lines.append((order, json.dumps(row, default=float), digest))
+            lines.append((order, json.dumps(row, default=float, allow_nan=False), digest))
     lines.sort(key=lambda line: line[0])
     write_text_atomic(
         output_dir / f"segments_{rank}.jsonl", "".join(f"{row}\n" for _, row, _ in lines)
@@ -337,7 +337,8 @@ def merge_ranks(rank_dirs: Sequence[Path], output_dir: Path) -> dict:
     else:
         _publish_traces(traces, output_dir)
     write_text_atomic(
-        output_dir / "segments.jsonl", "".join(json.dumps(r, default=float) + "\n" for r in rows)
+        output_dir / "segments.jsonl",
+        "".join(json.dumps(r, default=float, allow_nan=False) + "\n" for r in rows),
     )
     write_text_atomic(
         output_dir / "tdigests.jsonl",
@@ -352,7 +353,7 @@ def merge_ranks(rank_dirs: Sequence[Path], output_dir: Path) -> dict:
         _merge_mined_scenes(rank_dirs, output_dir, profile, samples)
     else:
         _remove_tree(output_dir / MINED_SCENES)
-    write_json_atomic(output_dir / "summary.json", summary, sort_keys=False)
+    write_json_atomic(output_dir / "summary.json", summary, sort_keys=False, allow_nan=False)
     write_json_atomic(
         output_dir / "run.json",
         {
