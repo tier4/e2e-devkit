@@ -118,6 +118,7 @@ def test_ranks_on_one_device_pool_their_cpus(tmp_path: Path, monkeypatch):
 @pytest.mark.parametrize("devices", [["0", "1"], ["0", "0"], ["0", "0", "1", "1"]])
 def test_a_rank_sizes_its_threads_from_its_own_share(tmp_path: Path, monkeypatch, devices):
     monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+    monkeypatch.delenv("MKL_NUM_THREADS", raising=False)  # torch takes its count from it too
     monkeypatch.delenv("LOCAL_WORLD_SIZE", raising=False)
     # As in a launcher that itself runs in a rank that shares its CPUs.
     monkeypatch.setenv(RANKS_SHARING_CPUS, "3")
