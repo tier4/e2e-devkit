@@ -131,6 +131,8 @@ def test_mixed_windows_and_multiple_anchors_share_one_range(tmp_path):
     source = OpenLoopDataList.load(path)
     assert isinstance(source, T4DataList)
     assert list(source) == cases
+    with pytest.raises(ValueError, match="cannot overwrite its dataset index"):
+        source.write(index)
     moved = source.write(tmp_path / "elsewhere" / "same.json")
     copied = OpenLoopDataList.load(moved)
     assert list(copied) == cases

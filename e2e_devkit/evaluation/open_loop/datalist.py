@@ -14,7 +14,7 @@ from t4scene.protobuf import t4_scene_pb2 as pb
 
 from e2e_devkit.common.artifact_io import file_sha256, fingerprint, write_json_atomic
 from e2e_devkit.common.validation import require_int, require_mapping, require_text
-from e2e_devkit.data.t4.datalists import T4DataList
+from e2e_devkit.data.t4.datalists import T4DataList, list_destination
 from e2e_devkit.data.t4.references import AnchorRef, WindowRef
 from e2e_devkit.data.t4.source import SceneSource
 from e2e_devkit.evaluation.evaluators.proposal_score.constants import (
@@ -44,13 +44,12 @@ def write_data_list(
     future: int = SCORING_WINDOW_FUTURE_FRAMES,
 ) -> Path:
     """Validate all references before publishing a portable list. Never copy Scene files."""
-    path = Path(path).resolve()
-    indexes = {}
-    for name, index in datasets.items():
-        index = Path(index).resolve()
-        if index == path:
-            raise ValueError("a data list cannot overwrite its dataset index")
-        indexes[name] = {"path": os.path.relpath(index, path.parent), "sha256": file_sha256(index)}
+    files = {name: Path(index).resolve() for name, index in datasets.items()}
+    path = list_destination(path, *files.values())
+    indexes = {
+        name: {"path": os.path.relpath(index, path.parent), "sha256": file_sha256(index)}
+        for name, index in files.items()
+    }
     rows = []
     for case in cases:
         if not isinstance(case.ref, (WindowRef, AnchorRef)):
@@ -152,15 +151,12 @@ class OpenLoopDataList(T4DataList[OpenLoopCase]):
         return cls(path)
 
     def write(self, path: str | Path) -> Path:
-        path = Path(path).resolve()
-        datasets = {}
-        for name, source in self.sources.items():
-            if source.path is None or source.path == path:
-                raise ValueError("a data list cannot overwrite its dataset index")
-            datasets[name] = {
-                **self._spec["datasets"][name],
-                "path": os.path.relpath(source.path, path.parent),
-            }
+        indexes = {name: cast(Path, source.path) for name, source in self.sources.items()}
+        path = list_destination(path, *indexes.values())
+        datasets = {
+            name: {**self._spec["datasets"][name], "path": os.path.relpath(index, path.parent)}
+            for name, index in indexes.items()
+        }
         return write_json_atomic(path, {**self._spec, "datasets": datasets})
 
     def sample_metadata(self, index: int) -> SceneMetadata:

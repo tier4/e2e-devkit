@@ -20,6 +20,9 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- `t4e2e datalist --output` and `AnchorDataList.write` refuse to write a list over the dataset index it
+  reads, as range and open-loop lists already did. An anchor list written to a symbolic link now goes
+  to the file the link points to, instead of replacing the link.
 
 ## 0.4.0 - 2026-12-23
 

@@ -64,6 +64,14 @@ if TYPE_CHECKING:
 Item = TypeVar("Item")
 
 
+def list_destination(path: str | Path, *indexes: Path) -> Path:
+    """The resolved file to write a data list to; one of the dataset `indexes` it reads is refused."""
+    path = Path(path).resolve()
+    if path in indexes:
+        raise ValueError(f"{path}: a data list cannot overwrite its dataset index")
+    return path
+
+
 class T4DataList(ABC, Generic[Item]):
     """An ordered selection. Indexing returns a reference, never a decoded Scene."""
 
@@ -160,9 +168,7 @@ class RangeDataList(T4DataList[RangeRef]):
         return result
 
     def write(self, path: str | Path) -> Path:
-        path = Path(path).resolve()
-        if path == self.index:
-            raise ValueError("a data list cannot overwrite its dataset index")
+        path = list_destination(path, self.index)
         lengths = {ref.num_rows for ref in self}
         spec: dict[str, Any] = {
             "format": RANGE_LIST_FORMAT,
@@ -529,7 +535,7 @@ class AnchorDataList(T4DataList[Row]):
         :param extra_manifest: additional manifest entries to record.
         :return: the written path.
         """
-        path = Path(path)
+        path = list_destination(path, self.dataset.path)
         manifest = {k: v for k, v in self.manifest.items() if k not in ("dataset_index", "sha256")}
         # A list carried over from a load or a filter carries the stamp of the file it came from.
         # This file is written by this run, so that stamp becomes ``derived_from``: the parent's
@@ -555,7 +561,7 @@ class AnchorDataList(T4DataList[Row]):
             }
         )
         manifest.pop("root", None)
-        manifest["dataset_index"] = os.path.relpath(self.dataset.path, path.resolve().parent)
+        manifest["dataset_index"] = os.path.relpath(self.dataset.path, path.parent)
         manifest["sha256"] = self.dataset.digest
         # The header is pretty-printed but each scene and run takes one line: with indent=2 every
         # entry would take four to six lines. json stays the only serializer: the bulk blocks go in
