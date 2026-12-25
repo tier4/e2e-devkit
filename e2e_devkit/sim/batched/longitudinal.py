@@ -13,8 +13,10 @@ moving point's acceleration is thus minus its whole speed over ``dt``: -3 m/s^2 
 0.1 s steps. The controller reads it, so it affects where the ego stops. ``published_plans`` has
 no force stop, so ``AutowareControlExecutor`` never gets one.
 
-The parameters are the packages' defaults in ``pilot_auto_planning`` (compared at commit a5340ece) and
-``pilot_auto_control`` (at 3859277d), none a vehicle's. A vehicle whose parameters differ, for
+The parameters are the packages' defaults, none a vehicle's: ``autoware_diffusion_planner`` and
+``autoware_trajectory_modifier`` in ``pilot_auto_planning`` (compared at commit a5340ece), and
+``autoware_pid_longitudinal_controller/config`` in ``pilot_auto_control`` (at 3859277d), not the
+``pid.param.yaml`` of ``autoware_trajectory_follower_node``, which differs. A vehicle whose parameters differ, for
 example without velocity look-ahead feedback, is not modelled: simulate it with
 ``AutowareControlExecutor``, which reads its parameter files.
 
