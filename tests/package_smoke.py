@@ -33,6 +33,10 @@ def test_wheel_configuration_resources():
     assert [check for check, on in groups["lane_follow"].items() if on] == ["road_border"]
 
 
+def test_wheel_ships_its_type_hints():
+    assert resources.files("e2e_devkit").joinpath("py.typed").is_file()
+
+
 def test_wheel_scene_dataset_roundtrip(tmp_path):
     from t4scene import SceneMetadata, T4Scene
 

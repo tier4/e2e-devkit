@@ -169,7 +169,9 @@ exclude = [
 include = ["e2e_devkit*"]
 
 # The wheel ships the YAML next to the code that reads it: the closed-loop pass conditions.
+# `py.typed` tells type checkers to read the annotations of the installed package.
 [tool.setuptools.package-data]
+e2e_devkit = ["py.typed"]
 "e2e_devkit.evaluation.closed_loop" = ["pass_conditions.yaml"]
 
 [tool.ruff.lint.isort]
