@@ -18,6 +18,7 @@ from e2e_devkit.common.validation import (
     require_string_tuple,
     require_text,
 )
+from e2e_devkit.evaluation.contacts.collisions import ttc_projection_steps
 from e2e_devkit.evaluation.evaluators.proposal_score.constants import (
     EXTENDED_COMFORT_WEIGHT,
     HISTORY_COMFORT_WEIGHT,
@@ -235,6 +236,15 @@ class T4NavSimScorerConfig:
     @property
     def num_steps(self) -> int:
         return round(self.horizon_s / self.interval_s)
+
+    @property
+    def ttc_lookahead_steps(self) -> int:
+        """The rows past the horizon that time to collision reads.
+
+        NavSim v1.1 projects from every pose of the plan. v2 projects only from the poses whose
+        projection ends within the horizon.
+        """
+        return ttc_projection_steps(self.interval_s)[-1] if self.version == "v1" else 0
 
     @property
     def use_human_filter(self) -> bool:

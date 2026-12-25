@@ -22,7 +22,6 @@ from e2e_devkit.evaluation.base.episode_evaluator import (
     PlanningRecordRequirements,
 )
 from e2e_devkit.evaluation.base.evaluator import EvaluatorResult, PlannerOutputRequirements
-from e2e_devkit.evaluation.contacts.collisions import ttc_projection_steps
 from e2e_devkit.evaluation.evaluators.proposal_score.constants import (
     SCORING_POLYGON_POLICY,
 )
@@ -102,7 +101,7 @@ class ProposalScoreEvaluator(EpisodeEvaluator):
             fields.add("traffic_lights")
         future = self.config.num_steps
         if "time_to_collision_within_bound" in required:
-            future += ttc_projection_steps(self.config.interval_s)[-1]
+            future += self.config.ttc_lookahead_steps
         return EpisodeEvaluatorRequirements(
             planning_records=PlanningRecordRequirements(
                 previous_interval_ns=s_to_ns(self.config.observation_interval_s),

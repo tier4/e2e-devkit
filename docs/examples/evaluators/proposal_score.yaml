@@ -17,7 +17,7 @@ evaluators:
     # Future measurements fail; 0 requires exact row times. No values/times are changed.
     observation_max_age_s: 0.2
     # Positive prediction horizon and sample interval in seconds.
-    # For TTC the Scene must also cover nine extra 0.1-second future rows.
+    # For v1's TTC the Scene must also cover nine extra 0.1-second future rows.
     horizon_s: 4.0
     interval_s: 0.1
     # Cancel a component penalty when the recorded human receives it too; null takes

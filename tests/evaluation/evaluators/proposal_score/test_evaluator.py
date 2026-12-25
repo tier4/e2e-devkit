@@ -184,11 +184,15 @@ def test_requirements_follow_metric_selection_and_ttc_evidence():
     )
     scene = evaluator.episode_requirements.planning_records.planning_scene
     assert scene.fields == {"ego"} and scene.future_frames == 40
-    evaluator = ProposalScoreEvaluator(
-        T4NavSimScorerConfig(device="cpu", metric_names=["time_to_collision_within_bound"])
-    )
-    scene = evaluator.episode_requirements.planning_records.planning_scene
-    assert scene.fields == {"ego", "map", "annotations"} and scene.future_frames == 49
+    for version, future_frames in (("v1", 49), ("v2", 40)):
+        evaluator = ProposalScoreEvaluator(
+            T4NavSimScorerConfig(
+                device="cpu", version=version, metric_names=["time_to_collision_within_bound"]
+            )
+        )
+        scene = evaluator.episode_requirements.planning_records.planning_scene
+        assert scene.fields == {"ego", "map", "annotations"}
+        assert scene.future_frames == future_frames
 
 
 @pytest.mark.parametrize(

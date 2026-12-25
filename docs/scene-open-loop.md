@@ -478,8 +478,10 @@ the CPU on a CPU rank), an explicit device stays.
 
 The job loads the union of model and evaluator evidence, including proposal
 route/light requirements. With the default 4-second horizon at 0.1-second
-sampling the scorer needs 40 future rows, and 49 with the time-to-collision metric (its last
-projection step, `ttc_projection_steps`, is 9 rows past the horizon). Sources must provide that window and
+sampling the scorer needs 40 future rows. The time-to-collision metric of `version: v1` needs 49: as in
+NAVSIM v1.1 it projects from every pose of the plan, and the last projection step, `ttc_projection_steps`,
+is 9 rows past the horizon. That of `version: v2` projects, as in NAVSIM v2, only from the poses whose
+projection ends within the horizon. Sources must provide that window and
 valid component timestamps; selecting an evaluator does not extend a Source's
 window or make incompatible evidence valid. V2 history comfort consumes all
 aligned history supplied by the Source, with no minimum. Keep the history

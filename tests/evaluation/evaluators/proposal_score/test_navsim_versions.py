@@ -3,8 +3,9 @@
 The two versions share every component metric, every backend and the vendored
 formula module; ``v1`` even reports ``driving_direction_compliance``,
 ``traffic_light_compliance`` and ``lane_keeping`` -- it just does not aggregate
-them.  Four things actually differ: the aggregation partition, extended
-comfort, the human-penalty default, and how ``history_comfort`` is reduced.
+them.  Five things actually differ: the aggregation partition, extended
+comfort, the human-penalty default, how ``history_comfort`` is reduced, and
+the poses that time to collision projects from.
 
 Before this file only v2 was ever computed.  ``version="v1"`` appeared in the
 suite three times and every one of them checked a string: that the config
@@ -21,6 +22,7 @@ import numpy as np
 import pytest
 import torch
 from t4scene import PlanningOutput
+from t4scene.data.ego import planar_pose_3d
 from t4scene.data.objects import BoxObjects, Objects, ObjectSequence
 from t4scene.data.traffic_light import SignalState, TrafficLightSequence
 from t4scene.taxonomy import PerceptionLabelV1
@@ -148,12 +150,17 @@ def _plan(scene, lateral_offset_m: float = 0.0) -> PlanningOutput:
 def test_the_human_filter_moves_components_not_just_the_score():
     """v2 cancels a penalty the recorded human also incurs; v1 has no such filter.
 
-    The human drives at 5 m/s and is 2 m behind a standing car at the end of the scored
-    horizon: no contact, but a time to collision under the bound. The same plan then differs
-    in that component between the versions, not only in the aggregation.
+    The human drives at 5 m/s and brakes to a stop just behind a standing car: no contact, but a
+    time to collision under the bound. The same plan then differs in the component between the
+    versions, not only in the aggregation.
     """
     scene = scene_with_native_map()
     rows = len(scene.timestamps_ns)
+    times = (np.arange(rows) - scene.current_index) * 0.1
+    braking = np.clip(times - 2.4, 0, 5 / 3.5)
+    poses = scene.ego.poses.copy()
+    poses[:, 0] = 5 * np.minimum(times, 2.4) + 5 * braking - 3.5 / 2 * braking**2
+    scene.ego.poses_3d = planar_pose_3d(poses)
     # Green, or the filter would also cancel the red light that this human runs.
     light = int(scene.traffic_lights.at(0).group_ids[0])
     scene.traffic_lights = TrafficLightSequence.from_frames(
@@ -163,7 +170,7 @@ def test_the_human_filter_moves_components_not_just_the_score():
     ego_front = plan.poses[0][-1][0] + scene.ego.shape.base_link_to_front
     car = Objects(
         boxes=BoxObjects(
-            positions=np.array([[ego_front + 2.0 + 4.0 / 2, 0.0, 0.0]]),
+            positions=np.array([[ego_front + 0.4 + 4.0 / 2, 0.0, 0.0]]),
             dimensions=np.array([[2.0, 4.0, 1.5]]),
             headings=np.zeros(1),
             velocities=np.zeros((1, 2)),
