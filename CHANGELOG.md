@@ -16,6 +16,9 @@ What users of the devkit will notice in each release, newest first.
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions
   are not comparable. It has the Autoware packages' default parameters: use `autoware_control` to
   simulate a specific vehicle.
+- The totals of `summary.json`, which `evaluate-closed-loop` prints, have `pass_rate_of_all_routes`: the
+  passes over every row of the run, a failed rollout counted as not passed. `pass_rate` counts the
+  rolled-out rows only, so a planner that crashed on a hard row could score higher than one that did not.
 - Mining's `border_margin_m` defaults to 0 m instead of 0.1 m: a route's road-border offence, and with
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
