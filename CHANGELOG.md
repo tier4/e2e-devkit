@@ -20,6 +20,9 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- `AnchorDataList.write` and `t4e2e datalist` refuse a list with no rows or a repeated row, instead of
+  writing a file that cannot be loaded. Writing and loading an anchor list now also refuse a centre
+  outside its recording, which used to load and then fail when the row was read.
 
 ## 0.4.0 - 2026-12-23
 

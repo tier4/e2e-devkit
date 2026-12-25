@@ -131,10 +131,18 @@ class TestTheRowViewBehavesLikeTheListItReplaces:
         assert self.view().scene_dirs == [SCENE_A, SCENE_B]
 
 
+def written_with_repeats(root, rows):
+    """:return: a list file holding ``rows``, edited in by hand: ``write`` refuses repeats."""
+    out = identified(root=root, rows=list(dict.fromkeys(rows))).write(root / "l.json")
+    spec = json.loads(out.read_text(encoding="utf-8"))
+    spec["runs"], spec["n_rows"] = encode_runs(rows)[1], len(rows)
+    out.write_text(json.dumps(spec), encoding="utf-8")
+    return out
+
+
 class TestOnDisk:
     def test_duplicate_rows_are_rejected_when_reading(self, tmp_path):
-        rows = [(SCENE_A, 7), (SCENE_B, 3), (SCENE_A, 7)]
-        out = identified(root=tmp_path, rows=rows).write(tmp_path / "duplicates.json")
+        out = written_with_repeats(tmp_path, [(SCENE_A, 7), (SCENE_B, 3), (SCENE_A, 7)])
 
         with pytest.raises(ValueError, match=r"repeat a \(scene, centre\) address"):
             load_data_list(out)
@@ -405,7 +413,7 @@ class TestARepeatedAddressIsRefused:
     """
 
     def test_the_reader_refuses_it(self, tmp_path):
-        out = identified(root=tmp_path, rows=OVERLAPPING).write(tmp_path / "l.json")
+        out = written_with_repeats(tmp_path, OVERLAPPING)
         with pytest.raises(ValueError, match=r"2 of 6 rows repeat a \(scene, centre\) address"):
             load_data_list(out)
 
@@ -569,8 +577,7 @@ def _written(listing, path):
         ),  # ... unless the stride differs
         ([[1, 30, 60, 5], [0, 30, 130, 5]], 5, False),  # a scene table not in first appearance
         ([[0, 30, 60, 5], [1, 30, 60, 5], [0, 60, 90, 5]], 5, True),  # not adjacent, not joined
-        ([[0, 30, 60, 5], [1, 30, 60, 5], [0, 30, 60, 5]], 5, True),  # a scene reappearing
-        ([], 5, True),
+        ([[0, 60, 90, 5], [1, 30, 60, 5], [0, 30, 60, 5]], 5, True),  # reappearing, going back
     ],
 )
 @pytest.mark.parametrize("known", [True, False])
@@ -588,8 +595,6 @@ def test_write_reuses_the_runs_only_when_encoding_would_give_the_same(
         *expand_runs(runs),
         runs=runs if known else None,
     )
-    if not runs:
-        rows = []
     listing = identified(root=tmp_path, rows=rows, manifest=manifest)
     encoded = []
     real = datalists.encode_runs
@@ -597,7 +602,7 @@ def test_write_reuses_the_runs_only_when_encoding_would_give_the_same(
         datalists, "encode_runs", lambda *a, **k: encoded.append(1) or real(*a, **k)
     )
     new = _written(listing, tmp_path / "new.json")
-    assert bool(encoded) != (known and reuses) or not runs
+    assert bool(encoded) != (known and reuses)
     # The writer as it was: always encode every row.
     monkeypatch.setattr(datalists, "is_encoding", lambda *_: False)
     assert new == _written(listing, tmp_path / "old.json")
@@ -683,8 +688,9 @@ def test_filtering_a_view_by_scene_equals_filtering_its_rows_one_by_one(
     assert (new.rows.known_runs is None) == (not known)
     if known:  # the runs it keeps are exactly its rows
         assert list(RowView(new.rows.scene_dirs, *expand_runs(new.rows.runs))) == old.rows
-    # ... and what is written is the same
-    assert _written(new, tmp_path / "new.json") == _written(old, tmp_path / "old.json")
+    # ... and what is written is the same (a list with no rows is not written)
+    if old.rows:
+        assert _written(new, tmp_path / "new.json") == _written(old, tmp_path / "old.json")
     # only max_rows narrows too
     assert list(listing.filtered(max_rows=max_rows).rows) == list(
         dataclasses.replace(listing, rows=list(listing.rows)).filtered(max_rows=max_rows).rows

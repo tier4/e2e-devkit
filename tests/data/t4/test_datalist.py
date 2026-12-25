@@ -19,7 +19,7 @@ import json
 
 import pytest
 
-from e2e_devkit.data.t4.datalists import load_data_list, select_data_list
+from e2e_devkit.data.t4.datalists import AnchorDataList, load_data_list, select_data_list
 from e2e_devkit.data.t4.recording import root_relative_scene_dir
 from tests.fixtures.datalist import identified
 from tests.fixtures.scene import window_manifest
@@ -117,10 +117,33 @@ def test_write_puts_each_scene_and_run_on_one_line(tmp_path):
     assert "rows" not in reloaded, "the cross product is what version 2 stops storing"
 
 
-def test_write_empty_rows_is_valid_json(tmp_path):
-    out = identified(root=tmp_path, rows=[]).write(tmp_path / "empty.json")
-    reloaded = json.loads(out.read_text(encoding="utf-8"))
-    assert reloaded["runs"] == [] and reloaded["scenes"] == []
+@pytest.mark.parametrize(
+    ("rows", "message"),
+    [
+        ([], "data list has no rows"),
+        ([("a", 1), ("a", 1)], r"repeat a \(scene, centre\) address"),
+        ([("a", 5)], "centre 5 is outside the stored Scene's 5 rows"),
+    ],
+)
+def test_a_list_that_cannot_be_loaded_is_not_written(tmp_path, rows, message):
+    index = identified(tmp_path, [("a", 4)]).dataset.path
+    data_list = AnchorDataList.from_dataset(index, rows)
+
+    with pytest.raises(ValueError, match=message):
+        data_list.write(tmp_path / "list.json")
+    assert not (tmp_path / "list.json").exists()
+
+
+@pytest.mark.parametrize("run", [[0, -1, 1, 1], [0, 4, 6, 1], [0, 0, 11, 5]])
+def test_a_centre_outside_its_scene_is_refused_on_load(tmp_path, run):
+    out = identified(tmp_path, [("a", 0), ("a", 4)]).write(tmp_path / "list.json")
+    assert list(load_data_list(out)) == [("a", 0), ("a", 4)]
+    spec = json.loads(out.read_text(encoding="utf-8"))
+    spec["runs"], spec["n_rows"] = [run], len(range(*run[1:]))
+    out.write_text(json.dumps(spec), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="outside the stored Scene's 5 rows"):
+        load_data_list(out)
 
 
 def test_a_header_that_disagrees_with_its_runs_is_rejected(tmp_path):
