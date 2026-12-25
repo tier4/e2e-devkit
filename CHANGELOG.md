@@ -11,6 +11,11 @@ What users of the devkit will notice in each release, newest first.
   and BLAS library in it follows it.
 - `evaluate-closed-loop` gives a driver that implements `BindsMapResources` the dataset's stored
   Lanelet2 OSM, as `evaluate-scene-open-loop` already did.
+- `evaluate-closed-loop` refuses a `simulator.episode_s` that is longer than the recording left after
+  a row of the anchor list. Such a row used to get a shorter episode without notice; its goal is
+  nearer, so it passed more easily and raised the pass rate. Set `episode_s` to at most the
+  `--future-seconds` of the list, or build the list with a longer one. The example config now has 8 s,
+  the default future of a list, instead of 20 s.
 - `pure_pursuit` with `longitudinal: autoware` now adds half the planned acceleration, as Autoware's
   longitudinal controller does with the node's trajectory. It used to command about half the
   acceleration and braking, so launches lagged and stops were weak: results from earlier versions

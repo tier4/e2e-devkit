@@ -21,8 +21,9 @@ simulator:
   perception_mode: reproducer   # or replayer; omit when the range list names each span's mode
   replan_steps: 1               # A plan every tick.
   goal_reach_m: 5.0
-  # Seconds per episode for an anchor list. Omit for a range list, whose spans set the duration.
-  episode_s: 20
+  # Seconds per episode for an anchor list, at most the recording left after each of its rows: the
+  # list's --future-seconds always fits. Omit for a range list, whose spans set the duration.
+  episode_s: 8
   # Ticks per recorded frame at most (the perception mode's default when omitted); 1 under replayer
   # ends a row with its recording.
   max_steps_per_frame: 3

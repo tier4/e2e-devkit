@@ -18,13 +18,12 @@ import numpy as np
 import torch
 from t4scene import PlanningOutput, T4Scene
 from t4scene.data.ego import TurnIndicator
-from t4scene.data.timestamps import scene_interval_ns
 from t4scene.protobuf import MapResourceStore
 from torch.nn.utils.rnn import pad_sequence
 
 from e2e_devkit.common.artifact_io import fingerprint
 from e2e_devkit.common.launch import input_record
-from e2e_devkit.common.timestamps import grid_steps, s_to_ns
+from e2e_devkit.common.timestamps import grid_steps, ns_to_s, s_to_ns
 from e2e_devkit.common.timing import NO_TIMING, StageTimer
 from e2e_devkit.common.validation import require_mapping
 from e2e_devkit.data.t4.datalists import AnchorDataList, RangeDataList, list_snapshot
@@ -186,11 +185,14 @@ class SceneInput:
     def __post_init__(self) -> None:
         """Fix the run scope: the data list, simulator settings, mining rules and driver identity.
 
+        An ``episode_s`` longer than the recording left after a row raises ValueError.
+
         The identity is what the caller says the driver is."""
         extent: dict[str, Any]
         if isinstance(self.data_list, RangeDataList):
             extent = {"spans": fingerprint([asdict(ref) for ref in self.data_list])}
         else:
+            self._check_episodes_fit(self.data_list)
             extent = {"episode_s": self.episode_s}
         self.scope = {
             "data_list": str(self.data_list.path) if self.data_list.path else None,
@@ -224,6 +226,29 @@ class SceneInput:
     def frame_interval_ns(self) -> int:
         """The frame interval of the data list's dataset."""
         return self.dataset.interval_ns
+
+    @property
+    def episode_frames(self) -> int:
+        """The recorded rows an anchor row rolls out: ``episode_s`` on the input's frame grid."""
+        if self.episode_s is None:
+            raise ValueError("an anchor data list requires episode_s")
+        return round(s_to_ns(self.episode_s) / self.frame_interval_ns)
+
+    def _check_episodes_fit(self, anchors: AnchorDataList) -> None:
+        """Refuse an ``episode_s`` longer than the recording left after a row of ``anchors``.
+
+        A shorter episode has a nearer goal, so its verdict does not compare with the others'.
+        """
+        frames = self.episode_frames
+        left = [anchors.dataset[scene]["rows"] - start for scene, start in anchors.rows]
+        short = sum(rows < frames for rows in left)
+        if short:
+            raise ValueError(
+                f"simulator.episode_s is {self.episode_s:g} s, but {short} of {len(left)} rows of "
+                "the data list have less recording left, the shortest "
+                f"{ns_to_s(min(left) * self.frame_interval_ns):g} s: set it to at most that, or "
+                "build the list with a longer --future-seconds"
+            )
 
     def label_steps(self, label: LabelRules) -> int:
         """The frames of a label of ``label``: its horizon on the input's frame grid, else ValueError."""
@@ -380,13 +405,7 @@ class SceneInput:
                 raise ValueError(f"{row.scene}: recording changed after the episode was selected")
             frames = row.end_row - row.start_row
         else:
-            if self.episode_s is None:
-                raise ValueError(f"{row.scene} row {row.start_row}: missing episode end")
-            step_ns = scene_interval_ns(store.times_ns)
-            frames = min(
-                round(s_to_ns(self.episode_s) / step_ns),  # type: ignore[operator]
-                store.rows - row.start_row,
-            )
+            frames = self.episode_frames
         start, stop = row.start_row, row.start_row + frames
         if "annotations" in self.driver.requirements.fields:
             first = store.first_object_observation(start, stop)

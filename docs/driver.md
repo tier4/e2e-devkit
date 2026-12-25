@@ -98,7 +98,10 @@ Rollout needs at least two consecutive states. Cases in the same recording
 can share a decode within a batch.
 
 A Dataset-backed anchor list uses a common `simulator.episode_s` to define
-the rollout length. Use a range list for explicit starts and lengths.
+the rollout length. Every row of the list must have that much recording left: a
+longer `episode_s` is refused before any rollout, since a shorter episode has a
+nearer goal and is easier to pass. The `--future-seconds` the list was built with
+always fits. Use a range list for explicit starts and lengths.
 
 Episodes may start at the first recording row. Until a complete history is
 available, the driver receives a fixed time grid with unavailable observations
