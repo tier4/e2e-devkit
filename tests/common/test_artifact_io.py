@@ -18,6 +18,7 @@ from e2e_devkit.common.artifact_io import (
     directory_sha256,
     json_value,
     portable_value,
+    read_config,
     read_csv_rows,
     read_mapping,
     write_bytes_atomic,
@@ -26,6 +27,7 @@ from e2e_devkit.common.artifact_io import (
     write_npz_atomic,
     write_text_atomic,
 )
+from e2e_devkit.common.errors import DevkitError
 from e2e_devkit.data.t4.sensors.pack_writers import write_lidar_pack
 
 
@@ -249,3 +251,28 @@ def test_atomic_writes_publish_at_664(tmp_path) -> None:
         os.umask(previous)
     for name in ("blob.bin", "list.json", "frames.pack"):
         assert stat.S_IMODE((tmp_path / name).stat().st_mode) == 0o664, name
+
+
+class TestReadConfig:
+    @pytest.mark.parametrize(
+        ("name", "text", "message"),
+        [
+            (
+                "a.yaml",
+                "batch_size: 8\nbatch_size: 64\n",
+                r"'batch_size' is given twice \(line 2\)",
+            ),
+            ("b.yaml", "input:\n  path: a\n  'path': b\n", r"'path' is given twice \(line 3\)"),
+            ("c.json", '{"input": {"path": "a", "path": "b"}}', "'path' is given twice"),
+        ],
+    )
+    def test_a_key_given_twice_is_refused(self, tmp_path, name, text, message):
+        path = tmp_path / name
+        path.write_text(text)
+        with pytest.raises(DevkitError, match=f"{name}: key {message}"):
+            read_config(path)
+
+    def test_a_merged_key_may_be_overridden(self, tmp_path):
+        path = tmp_path / "a.yaml"
+        path.write_text("base: &base {a: 1, b: 2}\nrun:\n  <<: *base\n  b: 3\n")
+        assert read_config(path)["run"] == {"a": 1, "b": 3}
