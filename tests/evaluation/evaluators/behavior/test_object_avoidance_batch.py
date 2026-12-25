@@ -1,12 +1,15 @@
 """evaluate_object_avoidance scores a batch as the per-sample loop it replaced did."""
 
+import json
 import math
 
 import numpy as np
 import pytest
 import torch
+from t4scene.data.objects import BoxObjects, Objects, ObjectSequence
 
 from e2e_devkit.common.timestamps import GRID_TOLERANCE_S
+from e2e_devkit.evaluation.base.evaluator import EvaluatorInput
 from e2e_devkit.evaluation.evaluators.behavior.metrics import (
     MetricEvaluation,
     check_spans,
@@ -17,7 +20,10 @@ from e2e_devkit.evaluation.evaluators.behavior.metrics import (
     span_details,
     step_seconds,
 )
+from e2e_devkit.evaluation.evaluators.behavior.object_avoidance import ObjectAvoidanceEvaluator
+from e2e_devkit.evaluation.runtime.artifacts import encode
 from e2e_devkit.geometry.boxes import box_clearance, box_corners, ego_box
+from tests.fixtures.open_loop import prediction, scene
 
 # The per-sample code the batched metric replaced, to prove it identical.
 
@@ -362,3 +368,53 @@ def test_an_integer_clock_with_no_time_limit_is_judged_on_every_row():
     }
     result = evaluate_object_avoidance(ego, data, {})
     assert result.scores["success_rate_percent"].tolist() == [100.0]
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.gpu)])
+def test_scenes_with_their_own_neighbours_and_clocks_are_scored_in_one_call_as_each_alone(device):
+    """The Scenes of one batch differ in how many neighbours they record, in the clocks and the
+    number of their observed rows, and one records its neighbour only after the 3 s span."""
+
+    def recorded(offset_ns, boxes, first=0):
+        """A Scene with `boxes` parked `(x, y)`, seen from row `first` on, each row `offset_ns` late."""
+        value = scene()
+        value.annotations = ObjectSequence.from_frames(
+            [
+                Objects(
+                    boxes=BoxObjects(
+                        positions=np.array([[x, y, 0.0] for x, y in boxes]),
+                        headings=np.zeros(count),
+                        dimensions=np.tile([2.0, 4.0, 2.0], (count, 1)),
+                    )
+                    if count
+                    else None,
+                    timestamp_ns=int(t) + offset_ns,
+                )
+                for row, t in enumerate(value.timestamps_ns)
+                for count in [len(boxes) if row >= first else 0]
+            ]
+        )
+        return value
+
+    scenes = [
+        recorded(0, [(8.0, 0.5)]),
+        recorded(30_000_000, [(20.0, 3.5), (12.0, -2.2), (40.0, 0.0)]),
+        recorded(-20_000_000, [(6.0, 0.0), (15.0, 3.0)], first=80),
+    ]
+    inputs = [
+        EvaluatorInput(planning_scene=value, planner_output=prediction(speed), span_s=span)
+        for value in scenes
+        for speed in (0.0, 1.0, 6.0)
+        for span in (None, 3.0)
+    ]
+    evaluator = ObjectAvoidanceEvaluator(device=device)
+    expected = [json.dumps(encode(evaluator.evaluate(item)), sort_keys=True) for item in inputs]
+    calls = []
+    evaluator.function = lambda *args, **kwargs: (
+        calls.append(1) or evaluate_object_avoidance(*args, **kwargs)
+    )
+    results = evaluator.evaluate_batch(inputs)
+    assert [json.dumps(encode(result), sort_keys=True) for result in results] == expected
+    assert len(calls) == 2  # one per grid: the 8 s horizon and the 3 s span
+    details = [r.diagnostics["object_avoidance"]["details"]["object_avoidance"] for r in results]
+    assert {detail["status_code"] for detail in details} == {0, 1, 2}

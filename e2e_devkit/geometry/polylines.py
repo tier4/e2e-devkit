@@ -205,7 +205,7 @@ def interpolate_poses(
 def poses_at_times(
     poses: torch.Tensor, interval: float, times: torch.Tensor, *, extrapolate: bool = False
 ) -> torch.Tensor:
-    """Return the plans `poses` `(B, N, 3)` `[x, y, yaw]` read at `times` `(K,)` seconds, as `(B, K, 3)` in their dtype and on their device.
+    """Return the plans `poses` `(B, N, 3)` `[x, y, yaw]` read at `times` `(K,)` or `(B, K)` seconds, as `(B, K, 3)` in their dtype and on their device.
 
     Pose `i` is at `(i + 1) * interval` seconds, after a current pose of zeros at 0 s. The poses are
     interpolated by `interpolate_poses`: held past the last pose or, with `extrapolate`, continued
