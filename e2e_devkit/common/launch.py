@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from itertools import groupby
@@ -45,6 +46,11 @@ EXECUTION_SETTINGS = frozenset(
 
 RANK_RECORD_FORMAT = "t4.rank-record"
 RANK_RECORD_VERSION = 2
+
+# What a terminal or a scheduler sends to end a run. The ranks have process groups of their own,
+# so these reach only the launcher.
+_STOP_SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
+_STOP_GRACE_S = 10.0  # between SIGTERM and SIGKILL, for the ranks of a stopped run
 
 
 @dataclass(frozen=True)
@@ -151,6 +157,7 @@ class DistributedLaunchResult:
     world_size: int
     ranks: tuple[RankLaunch, ...]
     merge_error: Optional[str] = None
+    stopped_by: Optional[str] = None  # the name of the signal that stopped the launcher
 
     @property
     def succeeded(self) -> bool:
@@ -162,6 +169,7 @@ class DistributedLaunchResult:
             "status": self.status,
             "world_size": self.world_size,
             "merge_error": self.merge_error,
+            "stopped_by": self.stopped_by,
             "ranks": [asdict(rank) for rank in self.ranks],
         }
 
@@ -177,6 +185,45 @@ def cpu_share(rank: int, world_size: int) -> set[int]:
     return set(allowed[start : start + count]) or {allowed[rank % len(allowed)]}
 
 
+@contextmanager
+def _handling(handler: Callable[[int, object], None]) -> Iterator[None]:
+    """`handler` for the `_STOP_SIGNALS` until the block ends. An ignored signal stays ignored."""
+    former = {
+        number: signal.signal(number, handler)
+        for number in _STOP_SIGNALS
+        if signal.getsignal(number) not in (None, signal.SIG_IGN)
+    }
+    try:
+        yield
+    finally:
+        for number, previous in former.items():
+            signal.signal(number, previous)
+
+
+def _signal_group(process: subprocess.Popen, number: int) -> bool:
+    """Send `number` to the process group of `process`; False when the group has no process left."""
+    try:
+        os.killpg(process.pid, number)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _stop_groups(processes: Sequence[subprocess.Popen]) -> None:
+    """End each process group: SIGTERM, then SIGKILL for what still runs after `_STOP_GRACE_S`."""
+    for process in processes:
+        _signal_group(process, signal.SIGTERM)
+    deadline = time.monotonic() + _STOP_GRACE_S
+    # `poll` reaps an ended rank; its group then lasts only as long as a child of it does.
+    while time.monotonic() < deadline and any(
+        process.poll() is None or _signal_group(process, 0) for process in processes
+    ):
+        time.sleep(0.05)
+    for process in processes:
+        _signal_group(process, signal.SIGKILL)
+        process.wait()
+
+
 class LocalDistributedLauncher:
     """Run `command` once per rank with `RANK`, `WORLD_SIZE` and `LOCAL_RANK` set.
 
@@ -185,6 +232,10 @@ class LocalDistributedLauncher:
     them are told how many they are, so `usable_cpus()` in a rank is its own share of the job's
     CPUs. After every rank succeeded, `merge()` runs. Rank logs and the final status are under
     `output_dir/orchestration`.
+
+    Each rank runs in a process group of its own. A SIGHUP, SIGINT, SIGQUIT or SIGTERM ends the
+    groups (the ranks and their children), is named in the status (`stopped_by`), and then goes to
+    the handler the caller had. `run` handles signals, so call it from the main thread.
     """
 
     def __init__(
@@ -206,25 +257,37 @@ class LocalDistributedLauncher:
     ) -> DistributedLaunchResult:
         status_dir = self.output_dir / "orchestration"
         status_dir.mkdir(parents=True, exist_ok=True)
-        with ThreadPoolExecutor(max_workers=self.world_size) as executor:
-            ranks = tuple(
-                executor.map(lambda rank: self._run_rank(rank, command), range(self.world_size))
+        stops: list[int] = []
+        merging = False
+
+        def stop(number: int, _frame: object) -> None:
+            stops.append(number)
+            if merging:  # the merge runs in this process: interrupt it, as Ctrl-C does
+                raise KeyboardInterrupt
+
+        with _handling(stop):
+            ranks = self._run_ranks(command, stops)
+            merge_error = None
+            succeeded = not stops and all(rank.status == "completed" for rank in ranks)
+            if succeeded and merge is not None:
+                try:
+                    merging = True
+                    merge()
+                except (Exception, KeyboardInterrupt) as error:
+                    merge_error, succeeded = f"{type(error).__name__}: {error}", False
+                finally:
+                    merging = False
+            result = DistributedLaunchResult(
+                self.run_id,
+                "completed" if succeeded else "failed",
+                self.world_size,
+                ranks,
+                merge_error,
+                signal.Signals(stops[0]).name if stops else None,
             )
-        merge_error = None
-        succeeded = all(rank.status == "completed" for rank in ranks)
-        if succeeded and merge is not None:
-            try:
-                merge()
-            except Exception as error:
-                merge_error, succeeded = f"{type(error).__name__}: {error}", False
-        result = DistributedLaunchResult(
-            self.run_id,
-            "completed" if succeeded else "failed",
-            self.world_size,
-            ranks,
-            merge_error,
-        )
-        write_json_atomic(status_dir / "run.json", result.as_dict())
+            write_json_atomic(status_dir / "run.json", result.as_dict())
+        if stops:  # the ranks are gone: let the signal do what it would have done
+            signal.raise_signal(stops[0])
         return result
 
     def _ranks_sharing_device(self, rank: int) -> list[int]:
@@ -258,33 +321,75 @@ class LocalDistributedLauncher:
             environment["OMP_NUM_THREADS"] = str(max(1, len(cpus) // sharing))
         return environment
 
-    def _run_rank(self, rank: int, command: Sequence[str]) -> RankLaunch:
-        log_path = self.output_dir / "orchestration" / f"rank-{rank}.log"
-        started, clock = datetime.now(timezone.utc).isoformat(), time.monotonic()
-        returncode, error = None, None
+    def _log_path(self, rank: int) -> Path:
+        return self.output_dir / "orchestration" / f"rank-{rank}.log"
+
+    def _start_rank(self, rank: int, command: Sequence[str]) -> subprocess.Popen:
+        """Start `rank` in a process group of its own, which its children join."""
         cpus = self.rank_cpus(rank)
-        # The rank inherits the CPU affinity of the thread that starts it. Setting it on this
-        # (pool) thread, not in a `preexec_fn`, keeps the child from running Python between
-        # fork and exec, which can deadlock in a threaded parent.
+        # The rank inherits the CPU affinity of the thread that starts it. Setting it here, not in
+        # a `preexec_fn`, keeps the child from running Python between fork and exec, which can
+        # deadlock in a threaded parent.
         inherited = os.sched_getaffinity(0)
         try:
             os.sched_setaffinity(0, cpus)
-            with log_path.open("w", encoding="utf-8") as log:
-                returncode = subprocess.run(
+            with self._log_path(rank).open("w", encoding="utf-8") as log:
+                return subprocess.Popen(
                     list(command),
                     env={**os.environ, **self._environment(rank, cpus)},
+                    stdin=subprocess.DEVNULL,  # reading the terminal would suspend the rank
                     stdout=log,
                     stderr=subprocess.STDOUT,
-                    check=False,
-                ).returncode
-            if returncode:
-                error = f"rank exited with code {returncode}"
-        except Exception as failure:
-            error = f"rank orchestration failed: {type(failure).__name__}: {failure}"
-            with log_path.open("a", encoding="utf-8") as log:
-                log.write(f"orchestration failure: {error}\n")
+                    process_group=0,
+                )
         finally:
             os.sched_setaffinity(0, inherited)
+
+    def _run_ranks(self, command: Sequence[str], stops: list[int]) -> tuple[RankLaunch, ...]:
+        """Every rank's outcome, once all have ended. A signal in `stops` ends those that run."""
+        outcomes: dict[int, RankLaunch] = {}
+        running: dict[int, tuple[subprocess.Popen, str, float]] = {}
+        groups: list[subprocess.Popen] = []  # the ranks whose process group may have processes
+        try:
+            for rank in range(self.world_size):
+                started, clock = datetime.now(timezone.utc).isoformat(), time.monotonic()
+                try:
+                    process = self._start_rank(rank, command)
+                except Exception as failure:
+                    message = f"rank orchestration failed: {type(failure).__name__}: {failure}"
+                    with self._log_path(rank).open("a", encoding="utf-8") as log:
+                        log.write(f"orchestration failure: {message}\n")
+                    outcomes[rank] = self._outcome(rank, started, clock, None, message)
+                else:
+                    running[rank] = process, started, clock
+                    groups.append(process)
+            while running and not stops:
+                for rank, (process, started, clock) in list(running.items()):
+                    if (code := process.poll()) is None:
+                        continue
+                    error = f"rank exited with code {code}" if code else None
+                    outcomes[rank] = self._outcome(rank, started, clock, code, error)
+                    del running[rank]
+                    if not _signal_group(process, 0):  # its ID is free for another process now
+                        groups.remove(process)
+                time.sleep(0.05)
+        finally:
+            if stops or running:  # a signal, or an error of the launcher's own
+                _stop_groups(groups)
+        for rank, (process, started, clock) in running.items():
+            code, name = process.returncode, signal.Signals(stops[0]).name
+            error = f"stopped: the launcher got {name}" if code else None
+            outcomes[rank] = self._outcome(rank, started, clock, code, error)
+        return tuple(outcomes[rank] for rank in range(self.world_size))
+
+    def _outcome(
+        self,
+        rank: int,
+        started: str,
+        clock: float,
+        returncode: Optional[int],
+        error: Optional[str],
+    ) -> RankLaunch:
         return RankLaunch(
             rank=rank,
             status="completed" if error is None else "failed",
@@ -292,7 +397,7 @@ class LocalDistributedLauncher:
             started_at=started,
             finished_at=datetime.now(timezone.utc).isoformat(),
             duration_s=time.monotonic() - clock,
-            log_path=str(log_path.relative_to(self.output_dir)),
+            log_path=str(self._log_path(rank).relative_to(self.output_dir)),
             error=error,
         )
 

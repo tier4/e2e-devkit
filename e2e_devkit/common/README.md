@@ -48,7 +48,10 @@ CPU).
 `RANK`, `WORLD_SIZE` and `LOCAL_RANK` a launcher set; `shard()` is the one sharding rule
 (contiguous shares, whole groups when a `group` key is given); `LocalDistributedLauncher` runs
 one process per rank, giving each its GPU through `CUDA_VISIBLE_DEVICES` and pinning it to its own share of the allowed CPUs, pooled with the ranks on the same GPU (`rank_cpus`; `usable_cpus()` stays the rank's equal share of them, and `OMP_NUM_THREADS`, which every OpenMP and BLAS library reads, is set to it in a rank that shares its GPU, unless the user sets it)
-(`devices.resolve_device` is the only consumer of the device); `write_rank_record()` and
+(`devices.resolve_device` is the only consumer of the device). Each rank runs in a process group of
+its own: on SIGHUP, SIGINT, SIGQUIT or SIGTERM the launcher ends the ranks and their children
+(SIGTERM, then SIGKILL after 10 s), writes `stopped_by` to `orchestration/run.json` and ends by
+that signal; `write_rank_record()` and
 `read_rank_records()` are the contract every merge starts from (format, version, complete world
 size, one run fingerprint, one devkit). [parallel.py](parallel.py) has `usable_cpus()` and `process_pool()`
 (spawned workers, one thread each). [timing.py](timing.py) has `StageTimer`, the one span
