@@ -1283,6 +1283,32 @@ def test_a_rerun_drops_the_traces_of_earlier_runs(tmp_path):
     assert not (merged / ".rollouts.staging").exists()
 
 
+@pytest.mark.parametrize("writer", ["write_text_atomic", "write_csv_atomic", "write_json_atomic"])
+def test_a_lone_rank_merges_again_after_a_failed_write(tmp_path, monkeypatch, writer):
+    """The in-place merge removes the rank's own files only once the whole report is written."""
+    pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
+    from e2e_devkit.evaluation.closed_loop import job
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing, run = tmp_path / "list.json", tmp_path / "run"
+    closed_loop_listing(tmp_path, 2).write(listing)
+    mining = {"credit_gap_ticks": 1, "credit_width_ticks": 1, "label": {}}
+    source, rules = job.build_job(_rank_config(listing) | {"mining": mining}, "cpu")
+    job.run_rank(source, rules, run, 0, 1)
+
+    def disk_full(*_args, **_kwargs):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(job, writer, disk_full)
+        with pytest.raises(OSError, match="No space left"):
+            job.merge_ranks([run], run)
+    assert job.merge_ranks([run], run)["all"]["n_segments"] == 2
+    assert len((run / "mined.jsonl").read_text().splitlines()) == 2
+    left = {path.name for path in run.iterdir()}
+    assert not left & {"segments_0.jsonl", "tdigests_0.jsonl", "failures_0.csv", "mined_0.jsonl"}
+
+
 def test_a_non_finite_plan_is_a_failure_not_a_goal(tmp_path, monkeypatch):
     """A NaN pose would hold the ego still until the unstick logic teleports it to the goal: the
     rollout validates every plan, so each route of a NaN-planning driver is a listed failure."""
