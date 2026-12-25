@@ -20,8 +20,8 @@ def usable_cpus() -> int:
     those of a `LocalDistributedLauncher` on one GPU, or of an external launcher that does not pin
     (torchrun sets `LOCAL_WORLD_SIZE`).
     """
-    sharing = os.environ.get(RANKS_SHARING_CPUS) or os.environ.get("LOCAL_WORLD_SIZE", 1)
-    return max(1, len(os.sched_getaffinity(0)) // int(sharing))
+    sharing = int(os.environ.get(RANKS_SHARING_CPUS, os.environ.get("LOCAL_WORLD_SIZE", "1")))
+    return max(1, len(os.sched_getaffinity(0)) // sharing)
 
 
 def worker_init() -> None:
