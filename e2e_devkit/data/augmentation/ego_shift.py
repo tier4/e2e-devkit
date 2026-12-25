@@ -177,6 +177,8 @@ def shift_offsets(moves: torch.Tensor) -> torch.Tensor:
     The poses are in current-ego axes. A move follows the training displacement rule: the pose
     `[0, 0, 1, 0]` is shifted across, then turned.
     """
+    if not torch.isfinite(moves).all():
+        raise ValueError(f"a move must be finite, got (lateral, yaw) {moves.tolist()}")
     zero = torch.zeros_like(moves[:, 0])
     return torch.cat(
         (torch.stack((zero, moves[:, 0]), dim=-1), yaw_to_cos_sin(moves[:, 1])), dim=-1
@@ -835,6 +837,8 @@ def shifted_scenes(
     ego = scene.ego
     if ego is None or ego.poses_3d is None:
         raise ValueError("the Scene has no recorded ego poses")
+    if not count:
+        return []
     turn = pose_to_local(live, anchor)[:, 2:4]
     yaw_matrices = planar_matrix(
         torch.cat((torch.zeros(count, 2, dtype=torch.float64), turn), dim=-1)

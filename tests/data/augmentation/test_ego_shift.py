@@ -549,6 +549,19 @@ def test_a_turn_rotates_the_history_about_the_current_pose():
     np.testing.assert_allclose(velocity, [0.0, 1.0, 0.0], atol=1e-9)
 
 
+@pytest.mark.parametrize("move", [(math.nan, 0.0), (0.5, math.nan), (math.inf, 0.0)])
+def test_a_move_that_is_not_finite_is_refused(move):
+    scene = mapped_scene()
+    with pytest.raises(ValueError, match="a move must be finite"):
+        checked(scene, [move])
+    with pytest.raises(ValueError, match="a move must be finite"):
+        shifted_scenes(scene, torch.tensor([move], dtype=torch.float64))
+
+
+def test_no_moves_give_no_shifted_scenes():
+    assert shifted_scenes(mapped_scene(), torch.zeros((0, 2), dtype=torch.float64)) == []
+
+
 def test_a_shifted_scene_takes_its_joined_future():
     original = mapped_scene()
     check = checked(original, [[0.5, 0.0]])
