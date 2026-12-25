@@ -179,8 +179,6 @@ def _read_references(
 
 
 def run(args: argparse.Namespace) -> int:
-    if args.workers < 1:
-        fail("--workers must be positive")
     if not args.max_gap_s > 0:
         fail("--max-gap-s must be positive")
     if args.output_dir.exists() and any(args.output_dir.iterdir()):

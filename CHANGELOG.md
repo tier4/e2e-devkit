@@ -4,6 +4,11 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- Counts and limits below what an option takes are refused on the command line: `--max-scenes`,
+  `--limit-per-scene`, `--center-stride`, `--workers` and `--launch-ranks` below 1, and a negative or
+  non-finite `--keep`, `--older-than`, `--limit`, `--max-ego-accel` or audit limit. `datalist
+  --max-scenes 0` used to build a list of one scene, and `database catalog prune` with a negative
+  `--keep` or `--older-than` could remove versions that its defaults keep.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a

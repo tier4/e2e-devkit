@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from e2e_devkit.cli.options import add_workers_option, output_path, print_json
+from e2e_devkit.cli.options import add_workers_option, at_least, output_path, print_json
 from e2e_devkit.database.catalog.publish import DEFAULT_KEEP, DEFAULT_RETENTION_DAYS
 
 
@@ -192,13 +192,13 @@ def add_catalog_commands(parser: argparse.ArgumentParser) -> None:
     prune.add_argument("--catalog", type=Path, required=True, help="catalog pointer")
     prune.add_argument(
         "--older-than",
-        type=float,
+        type=at_least(0, float),
         default=DEFAULT_RETENTION_DAYS,
         help="remove only versions older than this many days; 0 removes regardless of age",
     )
     prune.add_argument(
         "--keep",
-        type=int,
+        type=at_least(0),
         default=DEFAULT_KEEP,
         help="never remove the N newest, whatever --older-than says",
     )
@@ -209,7 +209,7 @@ def add_catalog_commands(parser: argparse.ArgumentParser) -> None:
     scenes.add_argument("--where", help="a predicate over scene, interpolated verbatim")
     scenes.add_argument("--params", nargs="*", default=(), help="values for its ? placeholders")
     scenes.add_argument("--columns", default="scene_dir", help="the select list")
-    scenes.add_argument("--limit", type=int, default=50, help="rows to print; 0 for all")
+    scenes.add_argument("--limit", type=at_least(0), default=50, help="rows to print; 0 for all")
     scenes.add_argument(
         "--store", type=Path, help="attach the audit store (its verdict view) first"
     )
