@@ -1,18 +1,16 @@
 [build-system]
-requires = ["setuptools>=84.1.0", "setuptools-scm>=8", "wheel"]
+requires = ["setuptools>=84.1.0", "setuptools-scm>=10.0.2"]
 build-backend = "setuptools.build_meta"
 
-# The version is git's answer, not a literal. It was a literal in two files and
-# did not move through 72 commits -- while being stamped into every data list,
-# catalog and score report as "devkit version", so that field said 0.1.0 about
-# every artifact this devkit has ever produced. A checkout reports
-# ``<tag>.devN+g<commit>``, and ``.dirty`` when the tree does not match its
-# commit; a wheel carries whatever git said at build time.
+# The version comes from git, so the data lists, catalogs and score reports that
+# record it name the code that wrote them. After a tag it is
+# ``<next version>.devN+g<commit>``, with ``.d<date>`` when the tree does not match
+# its commit; a wheel carries the version of its build.
 [tool.setuptools_scm]
 version_scheme = "guess-next-dev"
 local_scheme = "node-and-date"
-tag_regex = '^v(?P<version>\d+(?:\.\d+){0,2}[^\+]*)(?:\+.*)?$'
-git_describe_command = "git describe --dirty --tags --long --match 'v[0-9]*'"
+tag.regex = '^v(?P<version>\d+(?:\.\d+){0,2}[^\+]*)(?:\+.*)?$'
+scm.git.describe_command = "git describe --dirty --tags --long --match 'v[0-9]*'"
 
 [project]
 name = "e2e-devkit"
@@ -71,7 +69,7 @@ dev = [
     "opencv-python-headless>=4.8",
     "pytest>=9.0.3,<10",
     "ruff>=0.8",
-    "setuptools-scm>=8",
+    "setuptools-scm>=10.0.2",
 ]
 # Source selectors only; neither group is published as a package extra.
 torch-default = ["torch>=2.1"]
@@ -121,7 +119,6 @@ extend-exclude = [
     "e2e_devkit/evaluation/evaluators/proposal_score/kernels/comfort.py",
     "e2e_devkit/evaluation/evaluators/proposal_score/kernels/geometry.py",
     "e2e_devkit/evaluation/evaluators/proposal_score/kernels/oracle.py",
-    "e2e_devkit/sim/proposals/torch_simulate.py",
 ]
 target-version = "py312"
 
@@ -143,7 +140,6 @@ faulthandler_timeout = 120
 markers = [
     "gpu: requires a CUDA device",
     "data: requires the T4 dataset on disk",
-    "slow: long-running consistency checks",
     "training: training extra contracts and data pipeline seams",
 ]
 
@@ -162,7 +158,6 @@ exclude = [
     "e2e_devkit/evaluation/evaluators/proposal_score/kernels/comfort.py$",
     "e2e_devkit/evaluation/evaluators/proposal_score/kernels/geometry.py$",
     "e2e_devkit/evaluation/evaluators/proposal_score/kernels/oracle.py$",
-    "e2e_devkit/sim/proposals/torch_simulate.py$",
 ]
 
 [tool.setuptools.packages.find]

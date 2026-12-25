@@ -25,15 +25,8 @@ from e2e_devkit.common.provenance import ALLOW_DIRTY_ENV
 DEFAULT_T4_ROOT = "data/t4_dataset"
 
 
-def pytest_configure(config):
-    """Register the markers so ``-m`` selection works without a warning."""
-    for marker, description in (
-        ("gpu", "requires a CUDA device"),
-        ("data", "requires the T4 dataset on disk"),
-        ("slow", "long-running consistency checks"),
-    ):
-        config.addinivalue_line("markers", f"{marker}: {description}")
-
+def pytest_configure():
+    """Let the suite run in a dirty tree."""
     # Waive the dirty-tree refusal for the suite. Every artifact a test writes
     # goes to tmp_path and is gone when it finishes -- none of them is the
     # durable, months-later-defensible thing the refusal exists to protect, and
