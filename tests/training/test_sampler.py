@@ -181,6 +181,19 @@ class TestRepeatsAndResume:
         with pytest.raises(TypeError, match="scene_groups"):
             T4SceneDistributedSampler(object(), world_size=1, rank=0)  # type: ignore[arg-type]
 
+    @pytest.mark.parametrize("groups", [([0, 1], [2]), ([0, 1, 2], [2]), ([0, 1, 2], [4])])
+    def test_scene_groups_must_hold_every_row_once(self, groups):
+        data = _dataset(scenes=2, per_scene=2)
+        data.scene_groups = lambda: groups
+        with pytest.raises(ValueError, match="each of the dataset's 4 rows exactly once"):
+            T4SceneDistributedSampler(data, world_size=1, rank=0)
+
+    @pytest.mark.parametrize("bad", [0, -1, 1.5])
+    def test_a_repeat_count_must_be_a_whole_number_of_at_least_one(self, bad):
+        data = _dataset(scenes=1, per_scene=2)
+        with pytest.raises(ValueError, match="whole numbers of at least 1"):
+            T4SceneDistributedSampler(data, world_size=1, rank=0, repeats=[bad, 1])
+
     def test_repeats_visit_a_row_that_many_times_after_its_scene(self):
         data = _dataset(scenes=2, per_scene=2)
         sampler = T4SceneDistributedSampler(
