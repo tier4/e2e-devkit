@@ -275,6 +275,38 @@ class TestVideoWriter:
         finally:
             writer.close()
 
+    @pytest.mark.parametrize("finished", [None, b"a finished video"])
+    def test_a_failed_render_leaves_the_path_as_it_was(self, tmp_path, finished):
+        out = tmp_path / "render.mp4"
+        if finished is not None:
+            out.write_bytes(finished)
+        with pytest.raises(LookupError, match="row 5"), VideoWriter(out, fps=5.0) as writer:
+            for _ in range(5):
+                writer.write(np.zeros((480, 640, 3), dtype=np.uint8))
+            raise LookupError("row 5 cannot be read")
+        assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == (
+            {} if finished is None else {out.name: finished}
+        )
+
+    def test_an_encoder_that_dies_is_named_with_its_status(self, tmp_path, monkeypatch):
+        encoder = tmp_path / "bin" / "ffmpeg"
+        encoder.parent.mkdir()
+        encoder.write_text("#!/bin/sh\nexit 3\n")
+        encoder.chmod(0o755)
+        monkeypatch.setenv("PATH", str(encoder.parent), prepend=":")
+        out = tmp_path / "videos" / "render.mp4"
+        with pytest.raises(RuntimeError, match="status 3"), VideoWriter(out) as writer:
+            for _ in range(5):
+                writer.write(np.zeros((480, 640, 3), dtype=np.uint8))
+        assert not list(out.parent.iterdir())
+
+    def test_a_video_that_cannot_be_put_in_place_leaves_no_other_file(self, tmp_path):
+        out = tmp_path / "render.mp4"
+        out.mkdir()
+        with pytest.raises(IsADirectoryError), VideoWriter(out, fps=5.0) as writer:
+            writer.write(np.zeros((48, 64, 3), dtype=np.uint8))
+        assert list(tmp_path.iterdir()) == [out]
+
 
 class TestPlaceholderPanel:
     def test_the_placeholder_panel_matches_the_decoded_panels(self):
@@ -474,6 +506,25 @@ def test_visualize_cli_draws_the_bev_north_up_on_request(tmp_path, monkeypatch, 
     ]
     assert _visualize(argv + ["--north-up"] * north_up) == 0
     assert asked == [north_up]
+
+
+@needs_ffmpeg
+def test_visualize_cli_writes_a_whole_video_or_none(tmp_path):
+    from tests.fixtures.scene import window_manifest
+
+    path = make_scene(tmp_path)
+    listing = identified(
+        tmp_path, [(str(path.relative_to(tmp_path)), 35)], manifest=window_manifest(3, 40)
+    ).write(tmp_path / "list.pkl")
+    videos = tmp_path / "videos"
+    argv = ["--data-list", str(listing), "--view", "bev", "--output", str(videos / "bev.mp4")]
+    past_the_end = [*argv, "--frames", "77:80"]  # 119 rows: row 79 has no 40 rows after it
+    assert _visualize(past_the_end) == 2
+    assert list(videos.iterdir()) == []
+    assert _visualize([*argv, "--frames", "77:79"]) == 0
+    whole = (videos / "bev.mp4").read_bytes()
+    assert _visualize(past_the_end) == 2
+    assert [(p.name, p.read_bytes()) for p in videos.iterdir()] == [("bev.mp4", whole)]
 
 
 def _visualize(argv):

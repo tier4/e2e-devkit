@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -264,41 +265,43 @@ def run(args: argparse.Namespace) -> int:
         native = native_camera_size(listing.absolute_scene_dir(scene_dir), camera)
         sensors = SensorRequest(lidar=(0,), cameras={camera: (0,)}, image_size_hw=native[::-1])
     source = SceneSource(listing, sensors=sensors)
-    writer = None
     try:
         first = source.window(scene_dir, centers[0])
         fps = args.fps
         if fps is None and len(centers) > 1:
             fps = _timestamp_fps(first, source.window(scene_dir, centers[1]), centers)
-        if args.output.suffix.lower() == ".mp4":
-            writer = VideoWriter(args.output, fps=fps or float(NOMINAL_RATE_HZ), crf=args.crf)
-        for index, center in enumerate(centers):
-            scene = first if index == 0 else source.window(scene_dir, center)
-            predictions = {label: window_plan(index, scene) for label, index in plans.items()}
-            if camera is not None:
-                image = _front_image(
-                    scene, predictions, camera, native, args.height, args.view_range
-                )
-            else:
-                title = f"{scene_dir} @ {center} | {', '.join(predictions) or 'Recorded future'}"
-                image = bev_image(
-                    scene,
-                    predictions,
-                    view_half_m=args.view_range,
-                    title=title,
-                    size=args.height,
-                    north_up=args.north_up,
-                )
-            if writer is not None:
-                writer.write(image)
-            else:
-                from PIL import Image
+        with (
+            VideoWriter(args.output, fps=fps or float(NOMINAL_RATE_HZ), crf=args.crf)
+            if args.output.suffix.lower() == ".mp4"
+            else nullcontext()
+        ) as writer:
+            for index, center in enumerate(centers):
+                scene = first if index == 0 else source.window(scene_dir, center)
+                predictions = {label: window_plan(index, scene) for label, index in plans.items()}
+                if camera is not None:
+                    image = _front_image(
+                        scene, predictions, camera, native, args.height, args.view_range
+                    )
+                else:
+                    title = (
+                        f"{scene_dir} @ {center} | {', '.join(predictions) or 'Recorded future'}"
+                    )
+                    image = bev_image(
+                        scene,
+                        predictions,
+                        view_half_m=args.view_range,
+                        title=title,
+                        size=args.height,
+                        north_up=args.north_up,
+                    )
+                if writer is not None:
+                    writer.write(image)
+                else:
+                    from PIL import Image
 
-                args.output.parent.mkdir(parents=True, exist_ok=True)
-                Image.fromarray(image).save(args.output)
+                    args.output.parent.mkdir(parents=True, exist_ok=True)
+                    Image.fromarray(image).save(args.output)
     finally:
         source.close()
-        if writer is not None:
-            writer.close()
     print(args.output)
     return 0
