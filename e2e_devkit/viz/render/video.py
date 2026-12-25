@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import secrets
 import subprocess
 from pathlib import Path
 from types import TracebackType
@@ -30,8 +32,9 @@ class VideoWriter:
     padded to even width and height by repeating its last row and column: nothing
     is cropped away.
 
-    Use as a context manager, or call :meth:`close` explicitly; the file is not
-    playable until the encoder has been allowed to finish.
+    Use as a context manager, or call :meth:`close` explicitly.  The video is encoded
+    beside its path and put there once it is complete: leaving the block on an
+    error discards it, and a file already at the path stays.
     """
 
     def __init__(self, path: str | Path, fps: float = 10.0, crf: int = CRF) -> None:
@@ -43,6 +46,10 @@ class VideoWriter:
         """
         require_ffmpeg()
         self.path = Path(path)
+        # Not `atomic_file`: ffmpeg opens the file itself, and picks the container by its suffix.
+        self._partial = self.path.with_name(
+            f".{os.getpid()}.{secrets.token_hex(8)}.{self.path.name}"
+        )
         self.fps = float(fps)
         self.crf = int(crf)
         self._process: subprocess.Popen | None = None
@@ -89,7 +96,7 @@ class VideoWriter:
                     "+faststart",
                     "-pix_fmt",
                     "yuv420p",
-                    str(self.path),
+                    str(self._partial),
                 ],
                 stdin=subprocess.PIPE,
             )
@@ -100,18 +107,34 @@ class VideoWriter:
             )
         if self._process.stdin is None:  # pragma: no cover - defensive
             raise RuntimeError(f"the ffmpeg pipe for {self.path} is not open")
-        self._process.stdin.write(frame.tobytes())
+        try:
+            self._process.stdin.write(frame.tobytes())
+        except BrokenPipeError:
+            status = self._process.wait()  # ffmpeg ended by itself, and has printed why
+            self._end(complete=False)
+            raise RuntimeError(f"ffmpeg exited with status {status} writing {self.path}") from None
 
     def close(self) -> None:
-        """Finish the encode.  Safe to call when nothing was written."""
+        """Finish the encode and put the video at its path.  Safe to call when nothing was written."""
+        self._end(complete=True)
+
+    def _end(self, complete: bool) -> None:
+        """Stop the encoder, then put the video at its path when it is `complete`, or discard it."""
         if self._process is None:
             return
-        if self._process.stdin is not None:
-            self._process.stdin.close()
-        returncode = self._process.wait()
-        self._process = None
-        if returncode != 0:
-            raise RuntimeError(f"ffmpeg exited with status {returncode} writing {self.path}")
+        process, self._process = self._process, None
+        try:
+            if not complete:
+                process.kill()
+            process.communicate()
+            if complete:
+                if process.returncode != 0:
+                    raise RuntimeError(
+                        f"ffmpeg exited with status {process.returncode} writing {self.path}"
+                    )
+                self._partial.replace(self.path)
+        finally:
+            self._partial.unlink(missing_ok=True)
 
     def __enter__(self) -> "VideoWriter":
         return self
@@ -122,4 +145,4 @@ class VideoWriter:
         exc_value: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        self.close()
+        self._end(complete=exc_type is None)
