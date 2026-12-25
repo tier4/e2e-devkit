@@ -20,6 +20,10 @@ What users of the devkit will notice in each release, newest first.
   it the pseudo MpD, starts when the ego touches the border, and a repaired label is refused as
   `label_near_border` only when it touches or crosses one. A distance of exactly `border_margin_m`
   now counts as within the margin.
+- The identity of an anchor data list no longer depends on how its rows are split into runs: a list
+  thinned at run time (`input.center_stride`) and the same list saved and loaded again now have one
+  identity. The identity recorded for a list narrowed at run time can change, so finish a closed-loop
+  run that uses `input.center_stride` or `input.max_rows` with one version of the devkit.
 
 ## 0.4.0 - 2026-12-23
 
