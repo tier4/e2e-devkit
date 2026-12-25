@@ -9,6 +9,7 @@ from t4scene.data.ego import EgoSequence, TurnIndicator, planar_pose_3d
 from t4scene.requirements import SceneRequirements
 
 from e2e_devkit.data.window_id import plan_key
+from e2e_devkit.drivers.constant_velocity import constant_velocity_driver
 from e2e_devkit.drivers.contract import ModelDriver, PlannerDataAdapter, SessionDriver
 from e2e_devkit.drivers.contract import Planner as BasePlanner
 from e2e_devkit.evaluation.base.evaluator import EvaluatorInput
@@ -19,7 +20,7 @@ from e2e_devkit.evaluation.evaluators.trajectory.error import (
 from e2e_devkit.evaluation.evaluators.trajectory.prediction_error import (
     PredictionErrorEvaluator,
 )
-from tests.fixtures.plans import anchored, ego_plan, plan_of
+from tests.fixtures.plans import anchored, ego_plan, plan_of, recorded_future
 
 
 @pytest.fixture
@@ -161,6 +162,25 @@ def test_a_slice_failure_stops_before_the_model(scene, monkeypatch):
     with pytest.raises(RuntimeError, match="payload cannot be sliced"):
         planner.drive(scene)
     assert planner.seen == []
+
+
+@pytest.mark.parametrize("anchor", [(0.0, 0.0, 0.0), (40.0, -7.0, 2.1)])
+def test_the_constant_velocity_plan_is_in_the_axes_of_the_anchor_ego(anchor):
+    """A straight drive at constant speed is planned exactly wherever the Scene's axes are."""
+    x, y, yaw = anchor
+    along = np.arange(-2, 4) * 0.5
+    poses = np.column_stack((x + along * np.cos(yaw), y + along * np.sin(yaw), np.full(6, yaw)))
+    straight = T4Scene(
+        SceneMetadata("straight"),
+        np.arange(6, dtype=np.int64) * 100_000_000,
+        2,
+        ego=EgoSequence.from_planar(
+            poses=poses, velocities=np.tile([5.0 * np.cos(yaw), 5.0 * np.sin(yaw)], (6, 1))
+        ),
+    )
+    plan = constant_velocity_driver(3).drive(straight)
+    future = recorded_future(straight, 3, current_ego_local=True)
+    np.testing.assert_allclose(plan.poses[0], future, atol=1e-6)
 
 
 def test_default_comparison_uses_only_recorded_future_coverage(scene):
