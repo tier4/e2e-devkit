@@ -14,3 +14,4 @@ class ArrivalEvaluator(BehaviorEvaluator):
     function = staticmethod(evaluate_arrival)
     defaults = {"position_tolerance_m": 2.0, "heading_tolerance_deg": 10.0}
     reference = True
+    scenes_batch = True

@@ -634,7 +634,7 @@ def test_lane_follow_scores_several_scenes_in_one_batch_as_each_alone(geometry_s
     assert actual == expected
 
 
-@pytest.mark.parametrize("name", ["departure", "yield_progress", "lane_follow"])
+@pytest.mark.parametrize("name", ["departure", "yield_progress", "lane_follow", "arrival"])
 def test_scenes_of_one_grid_are_scored_in_one_kernel_call_as_each_alone(geometry_scene, name):
     """Predictions of two Scenes and of spans on two grids are scored with one kernel call per grid and give each prediction's own `evaluate` result."""
     from dataclasses import replace
@@ -667,22 +667,35 @@ def test_scenes_of_one_grid_are_scored_in_one_kernel_call_as_each_alone(geometry
     assert len(set(expected)) > 1
 
 
-def test_stop_line_scores_scenes_of_different_stop_line_counts_in_one_call_as_each_alone(
-    geometry_scene,
+@pytest.mark.parametrize("evaluator_type", [StopLineEvaluator, StopOvershootEvaluator])
+def test_scenes_of_different_route_and_stop_line_counts_are_scored_in_one_call_as_each_alone(
+    geometry_scene, evaluator_type
 ):
-    """Predictions of two Scenes on different maps, with two and three stop lines ahead, are scored by `stop_line` in one kernel call per grid and give each prediction's own `evaluate` result."""
+    """Predictions of two Scenes on different maps, with one and two route lanelets and two and three stop lines ahead, are scored in one kernel call per grid and give each prediction's own `evaluate` result."""
     from dataclasses import replace
 
-    from lanelet2.core import LaneletMap
+    from lanelet2.core import Lanelet, LaneletMap
+    from t4scene.data.route import RouteData, RouteSegment
 
     recorded, lane, _, line = geometry_scene
     native = LaneletMap()
     native.add(lane)
+    ahead = Lanelet(
+        20000, line([(30, 3), (60, 3)]), line([(30, -3), (60, -3)]), {"subtype": "road"}
+    )
+    native.add(ahead)
     for x in (4, 7, 10):
         stop = line([(x, -3), (x, 3)])
         stop.attributes["type"] = "stop_line"
         native.add(stop)
-    other = replace(recorded, map=replace(recorded.map, lanelet_map=native))
+    route = RouteData(
+        [RouteSegment([row.id], preferred_lane_id=row.id) for row in (lane, ahead)], timestamp_ns=0
+    )
+    other = replace(
+        recorded,
+        map=replace(recorded.map, lanelet_map=native),
+        routes=RouteSequence(rows=[route], indices=np.zeros(111, dtype=np.int64)),
+    )
     inputs = [
         EvaluatorInput(planning_scene=scene, planner_output=prediction(speed), span_s=span)
         for scene in (recorded, other)
@@ -690,12 +703,12 @@ def test_stop_line_scores_scenes_of_different_stop_line_counts_in_one_call_as_ea
         for span in (None, 3.0)
     ]
 
-    counts = {
-        evidence_alone(scene, keys=("route_lanes", "stop_lines"))["stop_lines"].shape[1]
-        for scene in (recorded, other)
-    }
-    assert len(counts) == 2
-    evaluator = StopLineEvaluator()
+    counts = [
+        [evidence_alone(scene, keys=(key,))[key].shape[1] for scene in (recorded, other)]
+        for key in ("route_lanes", "stop_lines")
+    ]
+    assert counts == [[1, 2], [2, 3]]
+    evaluator = evaluator_type()
     expected = [json.dumps(encode(evaluator.evaluate(item)), sort_keys=True) for item in inputs]
     calls = []
     kernel = evaluator.function

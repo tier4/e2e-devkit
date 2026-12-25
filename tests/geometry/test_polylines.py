@@ -89,6 +89,13 @@ def test_poses_at_times_start_from_zero_and_hold_or_extrapolate_the_end():
     assert extended[0, 2].tolist() == pytest.approx([3.0, 0.0, 0.4])
 
 
+def test_poses_at_times_read_each_plan_at_its_own_times():
+    poses = f64([[[1.0, 0.0, 0.0], [2.0, 0.0, 0.2]], [[0.0, 1.0, 0.0], [0.0, 3.0, 0.0]]])
+    times = f64([[0.05, 0.15], [0.2, 0.1]])
+    each = [poses_at_times(plan[None], 0.1, row)[0] for plan, row in zip(poses, times, strict=True)]
+    assert poses_at_times(poses, 0.1, times).tolist() == [plan.tolist() for plan in each]
+
+
 def test_a_repeated_knot_gives_its_last_value():
     arc = f64([[0.0, 1.0, 1.0, 2.0, 2.0]])
     values = f64([[0.0, 10.0, 20.0, 30.0, 40.0]])
