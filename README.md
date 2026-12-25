@@ -114,7 +114,7 @@ Score the plans a model repository exported (a config whose driver is `EgoPlansD
 [Scene open loop](docs/scene-open-loop.md#score-stored-plans)):
 
 ```bash
-uv run --no-sync t4e2e evaluate-scene-open-loop ./score-plans.yaml --output-dir ./scores --launch-ranks 1
+uv run --no-sync t4e2e evaluate-scene-open-loop ./score-plans.yaml --output-dir ./scores
 ```
 
 Use `uv run --no-sync t4e2e --help` to list commands and

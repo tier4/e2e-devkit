@@ -199,7 +199,7 @@ visualize: none
 ```
 
 ```bash
-uv run --no-sync t4e2e evaluate-scene-open-loop ./score-plans.yaml --output-dir ./scores --launch-ranks 1
+uv run --no-sync t4e2e evaluate-scene-open-loop ./score-plans.yaml --output-dir ./scores
 ```
 
 This runs without importing the model. `scores/report.json` holds the aggregates, per metric

@@ -174,9 +174,10 @@ The configured model owns feature construction and its prepared `model_data`
 format; the devkit carries none of its own. Sharing the workflow does not make every prepared dataset compatible
 with every model.
 
-`--action all` is the default: infer and score. `--action merge` only
-aggregates existing rank results; it does not read Scenes or invoke the model or
-evaluators for per-sample scoring. Use merge after externally launched ranks
+`--action all` is the default: infer and score, then merge the results into `report.json` and
+print it. One rank of several (`--rank`/`--world-size`) only writes its own results.
+`--action merge` only aggregates existing rank results; it does not read Scenes or invoke the
+model or evaluators for per-sample scoring. Use it after externally launched ranks
 finish; `--launch-ranks` performs that merge automatically.
 
 The command requests the union of model/evaluator fields once per case, performs batch
