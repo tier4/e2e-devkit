@@ -7,6 +7,9 @@ t4pack v1 (``data/LIDAR_CONCAT.pack``)::
 A LiDAR blob stores the five point columns column-major with float32 columns
 byte-shuffled (``f4s``): the four bytes of each float are split into planes,
 which compresses far better than interleaved floats.
+
+Each zstd frame carries a content checksum, so a reader refuses damaged bytes instead of
+decoding them. Frames without one (older packs) read as before, unverified.
 """
 
 from __future__ import annotations
@@ -56,7 +59,8 @@ def encode_frame(frame: np.ndarray, level: int = 1) -> tuple[bytes, list[str], i
         else:
             parts.append(_shuffle_f32_column(values))
             dtypes.append("f4s")
-    return zstd.ZstdCompressor(level=level).compress(b"".join(parts)), dtypes, len(frame)
+    compressor = zstd.ZstdCompressor(level=level, write_checksum=True)
+    return compressor.compress(b"".join(parts)), dtypes, len(frame)
 
 
 def write_pack(
@@ -89,7 +93,7 @@ def write_pack(
                 }
             )
             writer.write(blob)
-        index_blob = zstd.ZstdCompressor(level=19).compress(
+        index_blob = zstd.ZstdCompressor(level=19, write_checksum=True).compress(
             json.dumps(
                 {
                     **stamp(PACK_FORMAT, PACK_VERSION),
