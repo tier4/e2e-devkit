@@ -172,6 +172,18 @@ def test_a_window_after_a_backward_jump_stays_cached(clip, monkeypatch):
         assert decoded == [10, 11, 12, 13]
 
 
+def test_a_cached_frame_cannot_be_changed_by_a_caller(clip):
+    path, _ = clip
+    with Mp4VideoSource("CAM_FRONT", path, NAMES, OUTPUT_HW, decode="swscale") as source:
+        # The frame asked for, and one the decoder passed on its way there.
+        for index in (12, 11):
+            image = source.read(index)
+            before = image.copy()
+            with pytest.raises(ValueError, match="read-only"):
+                image[:] = 0
+            assert np.array_equal(source.read(index), before)
+
+
 def test_the_manifest_maps_frames_by_number(clip):
     path, frames = clip
     names = [f"{index:05d}.jpg" for index in range(N_FRAMES + 1) if index != 5]

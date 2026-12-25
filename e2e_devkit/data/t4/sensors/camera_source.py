@@ -65,7 +65,8 @@ class CameraSource(ABC):
         """
         Decode one frame.
         :param frame_index: raw export frame number.
-        :return: ``[H, W, 3]`` uint8 RGB, or ``None`` when the frame is absent.
+        :return: ``[H, W, 3]`` uint8 RGB, read-only (copy it to edit), or ``None`` when the
+            frame is absent.
         """
 
     @abstractmethod
@@ -258,6 +259,8 @@ class Mp4VideoSource(CameraSource):
         return image
 
     def _remember(self, position: int, image: npt.NDArray[np.uint8]) -> None:
+        # The same array serves every window that reads this frame.
+        image.flags.writeable = False
         self._cache[position] = image
         if len(self._cache) > _CACHE_FRAMES:
             # Drop the end of the cached range read longer ago: windows step on,
