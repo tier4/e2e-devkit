@@ -19,7 +19,8 @@ implementing a `Driver`. The [tutorial](docs/tutorial.ipynb) shows the whole pat
 - Build a searchable Parquet catalog and select reproducible data lists
   with DuckDB queries.
 - Evaluate stored ego plans with open-loop and closed-loop
-  PDM/NavSim scoring, reported per Scene tag.
+  PDM/NavSim scoring ([differences from NAVSIM](docs/scene-open-loop.md#differences-from-navsim)),
+  reported per Scene tag.
 - Run registered drivers, distributed samplers, optional training helpers, and
   planning visualizations.
 - Measure with one batched torch geometry: angles, frame transforms, oriented boxes,

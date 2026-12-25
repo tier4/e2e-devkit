@@ -542,6 +542,37 @@ primitives intersecting the view are drawn; this display window does not restric
 scoring geometry. Drawing needs no optional extra.
 Independent video replay requires retaining the Scene and sensor data separately.
 
+### Differences from NAVSIM
+
+`proposal_score` ports the metrics, weights and thresholds of
+[NAVSIM](https://github.com/autonomousvision/navsim/blob/main/docs/metrics.md) to T4 Scenes:
+`version: v1` follows the PDM score of NAVSIM v1.1, and `version: v2` the extended PDM score of
+NAVSIM v2. The values are not comparable with NAVSIM's own results.
+
+These differences are deliberate:
+
+| Metric | NAVSIM | `proposal_score` | Reason |
+|---|---|---|---|
+| Drivable area | Fails when a corner of the ego box leaves the map's road, intersection and car-park polygons | Fails when the ego box touches a road border; 1.0 on a map without road borders | Lanelets do not cover the whole road surface: recorded drives of large vehicles would fail |
+| Ego progress | Along the route centreline, relative to the further of the plan and the drive of a rule-based planner | Along the recorded drive, relative to the further of the plan and the recorded drive | The devkit has no such planner |
+| Lane keeping (v2) | Distance to one route centreline; steps in intersections are skipped | Distance to the nearest route centreline; intersections, queues and lane changes with the turn indicator on are exempt, and restart the 2 s limit, which takes 21 steps, not 20 | Follows Autoware's [planning data analyzer](https://github.com/autowarefoundation/autoware_tools/blob/main/planning/autoware_planning_data_analyzer/docs/metrics/epdms_metrics.md) |
+| Traffic lights (v2) | Fails when the ego box touches a lane whose light is red at that step | Fails when the front centre of the ego crosses the stop line of a light that is red at the anchor | Lanelet2 maps give a light its stop line |
+| Collision and time to collision (v2) | Road users follow a traffic model | Road users follow the recording | The devkit has no such model in open loop |
+| Human penalty filter (v2) | The recorded drive never fails history comfort, because it is scored without its past | The recorded drive is scored with its past, as the plan is | Both drives are judged by one rule |
+| Second stage (v2) | Also scores synthetic scenes that follow the plan | Not ported | It needs those scenes |
+| Metrics without evidence, such as lane keeping without a route | Every scene has a map and a route | Reported as unavailable, and 1.0 in `score` | Recorded maps, routes and lights can be incomplete |
+
+These differences are not deliberate, and can change in a later release:
+
+- Driving direction, lane keeping, traffic lights and ego progress judge the plan itself. NAVSIM judges
+  the simulated drive that follows the plan, as the other metrics here do.
+- `version: v2` keeps three formulas of NAVSIM v1.1. History comfort filters over the whole window,
+  where NAVSIM v2 filters over 8 and 15 steps. Time to collision judges every pose of the plan,
+  where NAVSIM v2 judges those whose 0.9 s projection ends within the horizon. Driving direction
+  also counts the steps in intersections, which NAVSIM v2 leaves out.
+- Driving direction, lane keeping, ego progress and history comfort read the rear axle, where NAVSIM
+  reads the centre of the ego box (for history comfort, since v2).
+
 ## Caller-owned sample policy
 
 A policy translates application metadata into execution and reporting choices.
