@@ -67,7 +67,8 @@ def avoidance(episode: Episode) -> torch.Tensor:
     vehicle = road.types == int(TrackedObjectType.VEHICLE)
     nan = torch.full_like(speeds, math.nan)
     # A row without a fitted speed is NaN in speeds, so these leave it out like an unseen row.
-    median_speed = torch.where(seen, speeds, nan).nanmedian(dim=0).values
+    # quantile(0.5), not median: of an even number of values, median takes the lower middle one.
+    median_speed = torch.where(seen, speeds, nan).nanquantile(0.5, dim=0)
     fast_speed = torch.where(seen, speeds, nan).nanquantile(0.9, dim=0)
     # How far each road user heads off the recorded ego, while near it (else on every row).
     turn = road.yaw[:rows] - episode.recorded_poses[:, None, 2]
@@ -77,8 +78,10 @@ def avoidance(episode: Episode) -> torch.Tensor:
         <= episode.oncoming_range_m
     )
     near = torch.where(near.any(dim=0), near, seen[:rows])
-    heading_off = torch.where(near, off_deg, torch.full_like(off_deg, math.nan)).nanmedian(dim=0)
-    against = heading_off.values > episode.oncoming_heading_deg
+    heading_off = torch.where(near, off_deg, torch.full_like(off_deg, math.nan)).nanquantile(
+        0.5, dim=0
+    )
+    against = heading_off > episode.oncoming_heading_deg
     standing = vehicle & (median_speed < episode.standing_mps)
     moving = vehicle & (median_speed >= episode.standing_mps)  # neither without a fitted speed
     other = int(Role.ROAD_USER if episode.trailing_vehicle else Role.NOT_COUNTED)
