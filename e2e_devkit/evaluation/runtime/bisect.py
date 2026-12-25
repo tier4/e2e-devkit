@@ -19,10 +19,12 @@ def split_on_failure(
     """
     try:
         run(items)
+        return
     except Exception as error:
         if len(items) == 1:
             fail(items[0], error)
             return
-        half = len(items) // 2
-        split_on_failure(items[:half], run, fail)
-        split_on_failure(items[half:], run, fail)
+    # Outside the handler: inside it, the error keeps the failed call's tensors alive.
+    half = len(items) // 2
+    split_on_failure(items[:half], run, fail)
+    split_on_failure(items[half:], run, fail)

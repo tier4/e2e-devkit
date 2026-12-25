@@ -4,6 +4,8 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- A batch that fails is freed from memory before its halves are tried. After a batch ran out of GPU
+  memory, the smaller batches used to run out too, and every case of the batch was lost.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a

@@ -1,5 +1,7 @@
 """Independent tools share outputs without sharing requests or orchestration; configured factories can name a class method; a failing batch is split down to the single failing items."""
 
+import gc
+import weakref
 from fractions import Fraction
 
 import numpy as np
@@ -230,6 +232,27 @@ def test_only_the_failing_items_fail_and_the_others_run_in_smaller_batches():
     done = [item for call in calls if not {3, 6} & set(call) for item in call]
     assert sorted(done) == [0, 1, 2, 4, 5, 7]
     assert calls[0] == list(range(8))
+
+
+def test_a_failed_batch_is_freed_before_its_halves_run():
+    """A batch that filled the GPU must leave its memory to the smaller ones."""
+    attempts: list[weakref.ref] = []
+    held: list[int] = []
+
+    def run(items):
+        held.append(sum(attempt() is not None for attempt in attempts))
+        activations = np.empty(1)
+        attempts.append(weakref.ref(activations))
+        raise RuntimeError("out of memory")
+
+    # Running out of GPU memory does not start the garbage collector either.
+    gc.disable()
+    try:
+        split_on_failure(list(range(4)), run, lambda item, error: None)
+    finally:
+        gc.enable()
+
+    assert held == [0] * 7
 
 
 def test_classmethod_factory():
