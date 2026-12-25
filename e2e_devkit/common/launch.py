@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Optional, TypeVar
 
 from e2e_devkit.common.artifact_io import check_stamp, stamp, write_json_atomic
+from e2e_devkit.common.errors import DevkitError
 from e2e_devkit.common.parallel import RANKS_SHARING_CPUS
 from e2e_devkit.common.provenance import devkit_stamp
 from e2e_devkit.common.validation import require_rank
@@ -66,11 +67,16 @@ class RankInfo:
     def from_environment(cls, environ: Mapping[str, str] | None = None) -> RankInfo:
         """The rank a launcher set in `RANK`, `WORLD_SIZE` and `LOCAL_RANK`.
 
-        Without `WORLD_SIZE` it is a lone process: rank 0 of 1, not launched.
+        Without `WORLD_SIZE` it is a lone process: rank 0 of 1, not launched. `WORLD_SIZE` without
+        `RANK` is refused.
         """
         environ = os.environ if environ is None else environ
         if "WORLD_SIZE" not in environ:
             return cls()
+        if "RANK" not in environ:
+            raise DevkitError(
+                "WORLD_SIZE is set but RANK is not: unset WORLD_SIZE, or set both as a launcher does"
+            )
         rank = int(environ["RANK"])
         return cls(rank, int(environ["WORLD_SIZE"]), int(environ.get("LOCAL_RANK", rank)), True)
 
