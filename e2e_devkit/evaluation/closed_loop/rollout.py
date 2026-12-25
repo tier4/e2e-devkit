@@ -353,7 +353,7 @@ class SceneInput:
         if self.mining is None:
             return Batch(jobs, results, config.dt, settings)
         with timer.stage("mine"):
-            mined = self._mined(batch, episodes, results, config, self.mining)
+            mined = self._mined(batch, episodes, results, self.mining)
         if self.mining.label is None:
             return Batch(jobs, results, config.dt, settings, mined, [])
         with timer.stage("repair"):
@@ -459,7 +459,6 @@ class SceneInput:
         batch: Sequence[EpisodeRow],
         episodes: Sequence[SceneEpisode],
         results: dict[str, torch.Tensor],
-        config: SimulatorConfig,
         mining: MiningRules,
     ) -> list[dict[str, Any]]:
         """The mining record of each route of the batch."""
@@ -474,7 +473,6 @@ class SceneInput:
                 for row, episode in zip(batch, episodes, strict=True)
             ],
             results,
-            config.replan_steps,
             mining,
         )
 
