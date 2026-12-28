@@ -221,6 +221,40 @@ def poses_at_times(
     )
 
 
+def chord_breaks(
+    points: torch.Tensor, valid: torch.Tensor, tolerance: float, max_length: float
+) -> torch.Tensor:
+    """Return which points `(B, N)` of polylines `(B, N, 2)` (point validity `(B, N)`, the valid points a prefix) to keep so the chord between two kept points passes within `tolerance` of every point between them and spans at most `max_length` of arc: the first and last valid points, and from each kept point the farthest one such a chord reaches."""
+    batch, count = points.shape[:2]
+    arc = arc_lengths(points)
+    between = torch.arange(count, device=points.device)
+    first, last = between[:, None], between[None, :]
+    starts = points[:, :, None].expand(batch, count, count, 2).reshape(batch, count * count, 2)
+    ends = points[:, None, :].expand(batch, count, count, 2).reshape(batch, count * count, 2)
+    _, distance = segment_projection(points, starts, ends)
+    distance = distance.reshape(batch, count, count, count).permute(0, 2, 3, 1)
+    inside = (between[None, None, :] > first[..., None]) & (
+        between[None, None, :] < last[..., None]
+    )
+    deviation = distance.masked_fill(~inside[None], 0.0).amax(-1)
+    reach = (
+        (deviation <= tolerance)
+        & (arc[:, None, :] - arc[:, :, None] <= max_length)
+        & (last > first)[None]
+        & valid[:, None, :]
+    )
+    farthest = torch.where(reach, between[None, None, :], -1).amax(-1)
+    ends = valid.sum(-1) - 1
+    kept = torch.zeros_like(valid)
+    at = torch.zeros(len(points), dtype=torch.long, device=points.device)
+    rows = torch.arange(len(points), device=points.device)
+    kept[rows, at] = valid[:, 0]
+    for _ in range(count - 1):
+        at = torch.where(at < ends, farthest[rows, at].clamp(min=at + 1), at)
+        kept[rows, at] = valid[rows, at]
+    return kept
+
+
 def compact_rows(
     values: torch.Tensor, kept: torch.Tensor, *, repeat_last: bool = False
 ) -> tuple[torch.Tensor, torch.Tensor]:

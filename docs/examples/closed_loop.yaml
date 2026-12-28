@@ -15,6 +15,10 @@ driver:
     artifacts: {}  # name: /path/to/checkpoint; resume compares content hashes.
     preprocessing: {version: your_public_scene_preprocessing_v1}
     sampling: null  # For stochastic models: {seed: 0, policy: your_sampling_policy_v1}.
+# Optional: a model that drives the agents it chooses in place of their recording (null replays every
+# agent). The factory receives device=<device> and returns a sim.batched.agents.AgentController; it
+# ticks on the simulation clock, so every row must run under the replayer.
+agents: null  # e.g. {factory: your_application.traffic:build_controller, kwargs: {}}
 # The sensors read are the ones the Driver's adapter declares (its `sensors` property); the job
 # reads the Driver's history plus the current row.
 simulator:

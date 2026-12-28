@@ -4,6 +4,9 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- A closed-loop job can name an `agents:` controller that drives recorded road users in place of
+  their recording. The Driver, the judging, the traces, `t4e2e visualize --rollout` and mining's
+  training Scenes all see the driven agents. Rollout traces are now format 5 and carry them.
 - With `--launch-ranks`, ranks on one GPU (a GPU listed several times in `CUDA_VISIBLE_DEVICES`) share
   their CPUs, instead of each keeping to its own part of them. `usable_cpus()` in a rank, and with it
   the thread count of the `autoware_control` controllers, is still the rank's equal share. Such a

@@ -1,12 +1,13 @@
 """Convert Scene annotations for consumers with box-shaped geometry.
 
 ``annotations_to_boxes`` turns boxes and cylinders into boxes, ``window_boxes`` does so for a
-window, and ``to_t4_boxes`` gives T4 box rows (used by the camera view, the catalog gates and the
-NAVSIM scorer).
+window, ``with_track_boxes`` replaces some tracks' objects in a sequence by boxes, and
+``to_t4_boxes`` gives T4 box rows (used by the camera view, the catalog gates and the NAVSIM
+scorer).
 """
 
 from collections.abc import Iterator
-from dataclasses import fields
+from dataclasses import fields, replace
 from typing import Literal
 
 import numpy as np
@@ -150,6 +151,49 @@ def window_box_count(sequence: ObjectSequence, start: int, stop: int) -> int:
     """
     _require_available(sequence, start, stop)
     return sum(int(offsets[stop] - offsets[start]) for _, offsets in _box_offsets(sequence))
+
+
+def with_track_boxes(sequence: ObjectSequence, boxes: BoxObjects, rows) -> ObjectSequence:
+    """`sequence` with the object of track `boxes.track_ids[i]` on row `rows[i]` `(K,)`, whether a box, cylinder or polygon, replaced by box `i` of `boxes` (placed there when the row lacks it); every such row must have annotations, and the other objects of each row stay."""
+    rows = np.asarray(rows, dtype=np.int64)
+    total = len(sequence.available)
+    if len(rows) != len(boxes) or not np.asarray(sequence.available, dtype=bool)[rows].all():
+        raise ValueError("every placed box needs one row with annotations")
+    boxes.validate()
+    if boxes.track_ids is None or None in boxes.track_ids:
+        raise ValueError("every placed box needs its track id")
+    placed = set(zip(rows.tolist(), boxes.track_ids, strict=True))
+
+    def row_offsets(frame_of):
+        return np.concatenate(([0], np.cumsum(np.bincount(frame_of, minlength=total))))
+
+    def kept(group, offsets):
+        frame_of = np.repeat(np.arange(total), np.diff(np.asarray(offsets, dtype=np.int64)))
+        if group.track_ids is None:
+            return group, frame_of
+        pairs = zip(frame_of.tolist(), group.track_ids, strict=True)
+        keep = np.fromiter((pair not in placed for pair in pairs), bool, len(frame_of))
+        return group.take(np.flatnonzero(keep)), frame_of[keep]
+
+    values, offsets = sequence.values, {}
+    for name, offsets_name in (("cylinders", "cylinder_offsets"), ("polygons", "polygon_offsets")):
+        group = getattr(values, name)
+        if group is not None:
+            group, frame_of = kept(group, getattr(sequence, offsets_name))
+            values, offsets[offsets_name] = replace(values, **{name: group}), row_offsets(frame_of)
+    if values.boxes is None:
+        old, old_rows = boxes.take(np.zeros(0, dtype=np.int64)), np.zeros(0, dtype=np.int64)
+    else:
+        old, old_rows = kept(values.boxes, sequence.box_offsets)
+    frame_of = np.concatenate((old_rows, rows))
+    order = np.argsort(frame_of, kind="stable")
+    return replace(
+        sequence,
+        values=replace(values, boxes=BoxObjects.concatenate([old, boxes]).take(order)),
+        box_offsets=row_offsets(frame_of),
+        cylinder_offsets=offsets.get("cylinder_offsets", sequence.cylinder_offsets),
+        polygon_offsets=offsets.get("polygon_offsets", sequence.polygon_offsets),
+    )
 
 
 def _box_offsets(

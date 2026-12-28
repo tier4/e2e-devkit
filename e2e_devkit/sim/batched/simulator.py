@@ -15,6 +15,12 @@ from e2e_devkit.common.validation import require_float, require_int
 from e2e_devkit.data.standstill import STANDSTILL_MPS
 from e2e_devkit.geometry.polylines import arc_lengths
 from e2e_devkit.geometry.transforms import pose_to_local, pose_to_world, unit_poses
+from e2e_devkit.sim.batched.agents import (
+    CONTROLLED_RECORD,
+    AgentRollout,
+    ControlledAgents,
+    serve_controlled,
+)
 from e2e_devkit.sim.batched.executors import EgoExecutor, Executed
 from e2e_devkit.sim.batched.frames import (
     FrameSelectorConfig,
@@ -245,13 +251,21 @@ class BatchedReplaySimulator:
         start_lateral_m: torch.Tensor | None = None,
         *,
         first_recorded_rows: torch.Tensor | None = None,
+        agents: AgentRollout | None = None,
     ) -> None:
         """Bind the episodes, the ego executor, the configuration and the observers that measure every tick.
 
         A `concurrent` executor advances each tick on its own thread while the observers measure it.
         `reset` starts the episodes, each ego `start_lateral_m` `(B,)` metres to the left of its first
-        recorded pose, its history moved with it (none by default).
+        recorded pose, its history moved with it (none by default). `agents` drives the tracks it
+        controls in place of their recording, every frame then served on the simulation clock
+        (`frames_on_clock`).
         """
+        if agents is not None and (not config.frames_on_clock or config.ticks_per_frame != 1):
+            raise ValueError(
+                "controlled agents tick on the simulation clock, one tick per recorded frame: serve the frames on it"
+            )
+        self.agents = agents
         self.start_lateral_m = start_lateral_m
         self.first_recorded_rows = first_recorded_rows
         self.ego_history_rows: torch.Tensor | None = None
@@ -354,6 +368,8 @@ class BatchedReplaySimulator:
         for name, value, kind in EPISODE_STATE:
             setattr(self, name, torch.full((size,), value, dtype=kind or dtype, device=device))
         self.record: dict[str, list[torch.Tensor]] = {}
+        self.agent_ticks: list[ControlledAgents] = []
+        self.controlled = None if self.agents is None else self.agents.reset()
         self._terminate()
         return self._observe()
 
@@ -366,6 +382,8 @@ class BatchedReplaySimulator:
         """Adopt the new plans, record the tick, advance and observe the next tick."""
         predicted = self._take_plans(plans, turns, adopt)
         active = self.termination == RUNNING
+        if self.agents is not None:
+            self.controlled = self.agents.step(self.pose, self.speed, active)
         # no row has asked for a plan yet: every episode ended at its start
         if self.plan is None:
             self._record(active, predicted)
@@ -544,12 +562,17 @@ class BatchedReplaySimulator:
         return SimulatorStep(scene=self.scene, replan=self.replan_rows, active=active)
 
     def results(self) -> dict[str, torch.Tensor]:
-        """Return the recorded per-tick state and the observers' measurements `(B, K, ...)` and the `finals` of every row."""
+        """Return the recorded per-tick state, the agents a controller served (`CONTROLLED_RECORD`) and the observers' measurements `(B, K, ...)` and the `finals` of every row."""
         if self.executing is not None:
             self.executing.shutdown()
         if not self.record.get("pose"):
             raise ValueError("no tick was simulated: every episode ended when it was reset")
         out = {key: torch.stack(values, dim=1) for key, values in self.record.items()}
+        ticks = len(self.record["pose"])
+        for name in CONTROLLED_RECORD if self.agent_ticks else ():
+            out[f"controlled_{name}"] = torch.stack(
+                [getattr(agents, name) for agents in self.agent_ticks[:ticks]], dim=1
+            )
         for observer in self.observers:
             out.update(observer.results())
         out.update(self.finals(self.rows))
@@ -719,7 +742,16 @@ class BatchedReplaySimulator:
         self._match_ground(active)
         active = self.termination == RUNNING
         scene = self.episodes.frames.gather(self.rows, index)
-        relative = pose_to_local(self.pose, self.episodes.route_poses[self.rows, index])
+        recorded_pose = self.episodes.route_poses[self.rows, index]
+        if self.controlled is not None:
+            scene = serve_controlled(scene, self.controlled, recorded_pose)
+            self.agent_ticks.append(
+                replace(
+                    self.controlled,
+                    **{name: getattr(self.controlled, name).clone() for name in CONTROLLED_RECORD},
+                )
+            )
+        relative = pose_to_local(self.pose, recorded_pose)
         ego_history = torch.cat(
             (
                 pose_to_local(self.history, self.pose[:, None]),

@@ -233,5 +233,11 @@ def test_manifest_backed_range_selection_keeps_the_indexed_identity(tmp_path, re
             assert actual.current_index == (2 if isinstance(path, Path) else 0)
             (recorded,) = source.stored("stored-range").read_ranges([1], [2])
             assert recorded.scene_metadata.recording_id == recording_id
-            episode = build_scene_episode(recorded, 1, 1, is_recording=True)
+            episode = build_scene_episode(
+                recorded,
+                1,
+                1,
+                is_recording=True,
+                map_sha256=source.stored("stored-range").map_sha256,
+            )
             assert episode.scene.scene_metadata.recording_id == recording_id

@@ -51,14 +51,18 @@ class SceneEpisode:
     - `history` `(F, H, 7)` `[x, y, cos, sin, speed, steering, yaw_rate]` in that frame's ego frame,
       and `turn_history` `(F, H)`.
     - `agents` `(F, N, 6)` with their `agent_shape` `(F, N, 2)` `[width, length]`, `agent_id`
-      `(F, N)` (one positive number per track of the episode, 0 for an empty slot) and
-      `agent_category` `(F, N)` (the object's category, `PerceptionLabelV1` + 1, 0 for an empty slot).
+      `(F, N)` (one positive number per track of the episode, 0 for an empty slot),
+      `agent_category` `(F, N)` (the object's category, `PerceptionLabelV1` + 1, 0 for an empty slot)
+      and `agent_height` `(F, N, 2)` `[z, height]` (the height of the box centre in the stored Scene
+      axes and of the box, NaN where the recording states none).
+    - `track_ids`: the Scene track id of each track number, number `n` being `track_ids[n - 1]`.
     - `ego_shape` `[base_link_to_front, length, width, wheel_base, base_link_to_rear_axle]`.
     - `borders` `(S, 2, 2)`: the road borders in the world frame, none without a map; `border_heights`
       `(S,)`: the height of the middle of each, in the stored Scene axes.
     - `origin` `(4,)`: the pose of the Scene's axes in the world frame.
     - `scene`: every public field of the rows from the first frame's history to the last frame,
       decoded once.
+    - `map_sha256`: the digest its map resource is stored under (None without a map).
     """
 
     recording_anchor: tuple[str, int, str] | None
@@ -75,11 +79,14 @@ class SceneEpisode:
     agent_shape: torch.Tensor
     agent_id: torch.Tensor
     agent_category: torch.Tensor
+    agent_height: torch.Tensor
+    track_ids: tuple[str, ...]
     ego_shape: torch.Tensor
     borders: torch.Tensor
     border_heights: torch.Tensor
     origin: torch.Tensor
     planar: bool
+    map_sha256: str | None
 
     @property
     def frames(self) -> int:
@@ -120,9 +127,9 @@ class SceneEpisode:
 
 
 def build_scene_episode(
-    scene: T4Scene, row: int, history_frames: int, *, is_recording: bool
+    scene: T4Scene, row: int, history_frames: int, *, is_recording: bool, map_sha256: str | None
 ) -> SceneEpisode:
-    """Build simulator tensors from a continuous Scene starting at its current row."""
+    """Build simulator tensors from a continuous Scene starting at its current row, its map stored under `map_sha256` (the stored Scene's `map_sha256`)."""
     recorded_history = scene.current_index
     frames = len(scene.timestamps_ns) - recorded_history
     if frames < 2 or not 0 <= recorded_history < history_frames:
@@ -173,7 +180,9 @@ def build_scene_episode(
         dim=-1,
     )
     turn_history = turns[rows]
-    agents, shapes, ids, road = _agents(scene, recorded_history, frames, local, origin)
+    agents, shapes, ids, road, heights, track_ids = _agents(
+        scene, recorded_history, frames, local, origin
+    )
     vehicle = float64(
         [
             shape.base_link_to_front,
@@ -199,10 +208,13 @@ def build_scene_episode(
         shapes,
         ids,
         road,
+        heights,
+        track_ids,
         vehicle,
         *_border_inputs(scene),
         origin,
         is_planar_registration(to_numpy(scene.global_origin_3d, detach=True, copy_arrays=False)),
+        map_sha256,
     )
 
 
@@ -272,14 +284,16 @@ def _ground(poses_3d: np.ma.MaskedArray, origin: torch.Tensor, missing: int) -> 
 
 def _agents(
     scene: T4Scene, first: int, frames: int, local: torch.Tensor, origin: torch.Tensor
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return the placeable boxes of rows `[first, first + frames)`, padded to the widest frame, as `(agents, shapes, ids, categories)`.
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, tuple[str, ...]]:
+    """Return the placeable boxes of rows `[first, first + frames)`, padded to the widest frame, as `(agents, shapes, ids, categories, heights, track_ids)`.
 
     The boxes are read by `data.scene_boxes.sequence_row_boxes`, as the evaluators' road users are.
     `agents` is `(F, N, 6)` in the frame of the ego at that row of `local`, `shapes` `(F, N, 2)`
     `[width, length]`, `ids` `(F, N)` the track numbers (the track ids of the episode numbered from 1
-    by first appearance, 0 for an empty slot) and `categories` `(F, N)` (`PerceptionLabelV1` + 1, 0
-    when unknown).
+    by first appearance, 0 for an empty slot), `categories` `(F, N)` (`PerceptionLabelV1` + 1, 0
+    when unknown), `heights` `(F, N, 2)` `[z, height]` (the height of the box centre in the Scene
+    axes and of the box, NaN where unknown) and `track_ids` the track id of each number, in number
+    order.
     """
     found, rows = sequence_row_boxes(scene.annotations, first, first + frames)
     frame = torch.as_tensor(rows - first, dtype=torch.long)
@@ -290,10 +304,12 @@ def _agents(
     shapes = torch.zeros(frames, width, 2, dtype=torch.float64)
     ids = torch.zeros(frames, width, dtype=torch.long)
     road = torch.zeros(frames, width, dtype=torch.long)
+    heights = torch.zeros(frames, width, 2, dtype=torch.float64)
+    tracks = track_numbering(found.track_ids)
     if len(found):
         poses = torch.cat((float64(found.xy), yaw_to_cos_sin(float64(found.heading))), -1)
-        tracks: dict[str, int] = {}
-        numbers = [tracks.setdefault(track_id, len(tracks) + 1) for track_id in found.track_ids]
+        number_of = {track_id: number for number, track_id in enumerate(tracks, start=1)}
+        numbers = [number_of[track_id] for track_id in found.track_ids]
         agents[frame, slot] = torch.cat(
             (
                 pose_to_local(poses, local[torch.as_tensor(rows)]),
@@ -304,7 +320,13 @@ def _agents(
         shapes[frame, slot] = float64(np.stack((found.width, found.length), axis=-1))
         ids[frame, slot] = torch.tensor(numbers, dtype=torch.long)
         road[frame, slot] = torch.as_tensor(found.label + 1, dtype=torch.long)
-    return agents, shapes, ids, road
+        heights[frame, slot] = float64(np.stack((found.z, found.height), axis=-1))
+    return agents, shapes, ids, road, heights, tracks
+
+
+def track_numbering(track_ids: Sequence[str]) -> tuple[str, ...]:
+    """The distinct track ids of an episode's boxes in order of first appearance: track number `n` (`SceneEpisode.agent_id`) is element `n - 1`."""
+    return tuple(dict.fromkeys(track_ids))
 
 
 def scene_dt(episodes: Sequence[SceneEpisode]) -> float:

@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -87,8 +87,9 @@ class RowBoxes:
     """The placeable boxes of one row, in the order of the annotations.
 
     Fields: `track_ids`, centres `xy` `(N, 2)`, `heading` `(N,)`, `width` and `length` `(N,)`,
-    planar `velocity` `(N, 2)` (zero where the row has none) and `label` `(N,)`, the public
-    category (-1 when unknown).
+    planar `velocity` `(N, 2)` (zero where the row has none), `label` `(N,)`, the public
+    category (-1 when unknown), and the height of the centre `z` and the box `height` `(N,)`
+    (NaN where the row does not state them).
     """
 
     track_ids: tuple[str, ...]
@@ -98,19 +99,35 @@ class RowBoxes:
     length: npt.NDArray[np.float64]
     velocity: npt.NDArray[np.float64]
     label: npt.NDArray[np.int64]
+    z: npt.NDArray[np.float64]
+    height: npt.NDArray[np.float64]
 
     def __len__(self) -> int:
         return len(self.track_ids)
 
 
-_ARRAYS = ("xy", "heading", "width", "length", "velocity", "label")
+_ARRAYS = ("xy", "heading", "width", "length", "velocity", "label", "z", "height")
 
 
 def _empty() -> RowBoxes:
     zeros = np.zeros(0)
     return RowBoxes(
-        (), np.zeros((0, 2)), zeros, zeros, zeros, np.zeros((0, 2)), np.zeros(0, np.int64)
+        (),
+        np.zeros((0, 2)),
+        zeros,
+        zeros,
+        zeros,
+        np.zeros((0, 2)),
+        np.zeros(0, np.int64),
+        zeros,
+        zeros,
     )
+
+
+def _stated(column) -> npt.NDArray[np.float64]:
+    """The values of a box column `(N,)`, NaN where a row does not state one."""
+    values, unknown = row_values(column)
+    return np.where(unknown, np.nan, values)
 
 
 def _placed(found: BoxObjects, track_ids: Literal["required", "unused"] = "required") -> RowBoxes:
@@ -148,6 +165,9 @@ def _placed(found: BoxObjects, track_ids: Literal["required", "unused"] = "requi
         sizes[:, 1],
         velocity,
         label,
+        _stated(found.positions[:, 2]),
+        # `known_box_geometry` refuses boxes without dimensions.
+        _stated(cast(np.ndarray, found.dimensions)[:, 2]),
     )
 
 

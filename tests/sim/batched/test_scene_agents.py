@@ -52,6 +52,7 @@ def _reference(sequence, first, frames, local, origin):
                 float64(np.stack((found.width, found.length), axis=-1)),
                 torch.tensor(numbers),
                 torch.as_tensor(found.label + 1),
+                float64(np.stack((found.z, found.height), axis=-1)),
             )
         )
     width = max([1, *(len(p[0]) for p in per_frame if p)])
@@ -60,6 +61,7 @@ def _reference(sequence, first, frames, local, origin):
         torch.zeros(frames, width, 2, dtype=torch.float64),
         torch.zeros(frames, width, dtype=torch.long),
         torch.zeros(frames, width, dtype=torch.long),
+        torch.zeros(frames, width, 2, dtype=torch.float64),
     ]
     for frame, found in enumerate(per_frame):
         if found:
@@ -77,14 +79,17 @@ def test_agents_of_all_frames_equal_those_of_each_frame():
     origin = torch.tensor([3.0, -1.0, 0.6, 0.8], dtype=torch.float64)
     for first in (0, 1, 2):
         frames = len(rows) - first
-        got = _agents(SimpleNamespace(annotations=sequence), first, frames, local, origin)
+        *got, track_ids = _agents(
+            SimpleNamespace(annotations=sequence), first, frames, local, origin
+        )
         want = _reference(sequence, first, frames, local, origin)
         for a, b in zip(got, want, strict=True):
             assert a.dtype == b.dtype and torch.equal(a, b)
+        assert track_ids == tuple(dict.fromkeys(i for ids in rows[first:] for i in ids))
 
 
 def test_a_scene_without_annotations_has_no_agents():
-    agents, shapes, ids, road = _agents(
+    agents, shapes, ids, road, heights, track_ids = _agents(
         SimpleNamespace(annotations=None),
         1,
         3,
@@ -92,4 +97,5 @@ def test_a_scene_without_annotations_has_no_agents():
         torch.zeros(4),
     )
     assert agents.shape == (3, 1, AGENT_CHANNELS) and not agents.any()
-    assert shapes.shape == (3, 1, 2) and not ids.any() and not road.any()
+    assert shapes.shape == (3, 1, 2) and not ids.any() and not road.any() and track_ids == ()
+    assert heights.shape == (3, 1, 2) and not heights.any()

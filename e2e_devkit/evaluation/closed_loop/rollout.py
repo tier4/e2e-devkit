@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any, Protocol
@@ -39,6 +40,13 @@ from e2e_devkit.evaluation.runtime.bisect import split_on_failure
 from e2e_devkit.geometry.angles import unwrap_yaws, xy_yaw_to_xy_cos_sin
 from e2e_devkit.geometry.polylines import interpolate_at_frames
 from e2e_devkit.maps.batch_borders import SAME_LEVEL_GRADE, SAME_LEVEL_M, BatchBorders
+from e2e_devkit.sim.batched.agents import (
+    CONTROLLED_RECORD,
+    AgentController,
+    AgentRollout,
+    ControlledAgents,
+    with_controlled,
+)
 from e2e_devkit.sim.batched.executors import ExecutorFactory, ExecutorSpec
 from e2e_devkit.sim.batched.metrics import NEAR_MISS_M, Clearances, ServedAgents
 from e2e_devkit.sim.batched.plans import published_plans
@@ -168,6 +176,8 @@ class SceneInput:
 
     A row runs under the perception mode its data-list entry names, or ``perception_mode`` when it
     names none (None when every entry names one), with that mode's simulator in ``configs``.
+    ``agents``, when given, drives the tracks it controls in place of their recording, under modes
+    that serve the frames on the simulation clock.
     """
 
     driver: Driver
@@ -182,11 +192,14 @@ class SceneInput:
     batch_size: int = 32
     scope: Mapping[str, Any] = field(default_factory=dict)
     mining: MiningRules | None = None
+    agents: AgentController | None = None
 
     def __post_init__(self) -> None:
         """Fix the run scope: the data list, simulator settings, mining rules and driver identity.
 
-        The identity is what the caller says the driver is."""
+        The identity is what the caller says the driver and the agents are. Agents under a mode
+        that does not serve the frames on the clock are refused."""
+        _require_clock(self.agents, self.configs)
         extent: dict[str, Any]
         if isinstance(self.data_list, RangeDataList):
             extent = {"spans": fingerprint([asdict(ref) for ref in self.data_list])}
@@ -340,6 +353,7 @@ class SceneInput:
             else None,
             history_frames=self.history_frames,
             perturbations=[self.perturbations[row.perturbation] for row in batch],
+            agents=self.agents,
             timer=timer,
         )
         with timer.stage("judge"):
@@ -420,7 +434,11 @@ class SceneInput:
             ranges = opened[scene].read_ranges(starts, counts, self.history_frames)
             found = [
                 build_scene_episode(
-                    value, start, self.history_frames, is_recording=opened[scene].is_recording
+                    value,
+                    start,
+                    self.history_frames,
+                    is_recording=opened[scene].is_recording,
+                    map_sha256=opened[scene].map_sha256,
                 )
                 for value, start in zip(ranges, starts, strict=True)
             ]
@@ -496,12 +514,14 @@ def roll_out_scenes(
     sensor_windows: Sequence[Callable] | None = None,
     history_frames: int,
     perturbations: Sequence[Perturbation] | None = None,
+    agents: AgentController | None = None,
     timer: StageTimer = NO_TIMING,
 ) -> dict[str, torch.Tensor]:
     """Run ``episodes`` together and return the simulator's results `(B, K, ...)`.
 
     Each episode runs for at most ``config.max_steps_per_frame`` ticks per recorded frame, with
-    ``driver`` planning for the rows that ask. The results include the end state of every row;
+    ``driver`` planning for the rows that ask and ``agents``, when given, driving the tracks it
+    controls in place of their recording. The results include the end state of every row;
     ``timer`` times the stages.
 
     Plans use the episode's decoded rows. When external sensors are requested,
@@ -526,54 +546,84 @@ def roll_out_scenes(
             ],
             (SAME_LEVEL_M, SAME_LEVEL_GRADE),
         )
-    sim = BatchedReplaySimulator(
-        replay,
-        executor(replay.vehicle),
-        config,
-        [
-            Clearances(borders=borders, border_margin_m=NEAR_MISS_M),
-            ServedAgents(),
-        ],
-        None
-        if perturbations is None
-        else torch.tensor([p.start_lateral_m for p in perturbations], dtype=torch.float64),
-        first_recorded_rows=(
-            torch.tensor([ep.first_row for ep in episodes], device=device)
-            if any(ep.first_row + 1 < history_frames for ep in episodes)
-            else None
-        ),
-    )
-    sessions = [
-        f"replay:{episode.scene.scene_metadata.scene_id}:{episode.first_row}:{i}"
-        for i, episode in enumerate(episodes)
-    ]
-    for session in sessions:
-        driver.start_session(session)
-    try:
-        with timer.stage("reset"):
-            step = sim.reset()
-        while bool(step.active.any()):
-            rows = torch.nonzero(step.replan).flatten().tolist()
-            plans, turns = _plan(
-                driver,
-                sim,
-                episodes,
-                grounds,
-                rows,
-                sessions,
-                sensors,
-                sensor_windows,
-                history_frames,
-                device,
-                perturbations,
-                timer,
-            )
-            with timer.stage("step"):
-                step = sim.step(plans, turns)
-        return sim.results()
-    finally:
+    with _started(agents, episodes, config.dt, device, timer) as controlled:
+        sim = BatchedReplaySimulator(
+            replay,
+            executor(replay.vehicle),
+            config,
+            [
+                Clearances(borders=borders, border_margin_m=NEAR_MISS_M),
+                ServedAgents(),
+            ],
+            None
+            if perturbations is None
+            else torch.tensor([p.start_lateral_m for p in perturbations], dtype=torch.float64),
+            first_recorded_rows=(
+                torch.tensor([ep.first_row for ep in episodes], device=device)
+                if any(ep.first_row + 1 < history_frames for ep in episodes)
+                else None
+            ),
+            agents=controlled,
+        )
+        sessions = [
+            f"replay:{episode.scene.scene_metadata.scene_id}:{episode.first_row}:{i}"
+            for i, episode in enumerate(episodes)
+        ]
         for session in sessions:
-            driver.close_session(session)
+            driver.start_session(session)
+        try:
+            with timer.stage("reset"):
+                step = sim.reset()
+            while bool(step.active.any()):
+                rows = torch.nonzero(step.replan).flatten().tolist()
+                plans, turns = _plan(
+                    driver,
+                    sim,
+                    episodes,
+                    grounds,
+                    rows,
+                    sessions,
+                    sensors,
+                    sensor_windows,
+                    history_frames,
+                    device,
+                    perturbations,
+                    timer,
+                )
+                with timer.stage("step"):
+                    step = sim.step(plans, turns)
+            return sim.results()
+        finally:
+            for session in sessions:
+                driver.close_session(session)
+
+
+def _require_clock(agents: AgentController | None, configs: Mapping[str, SimulatorConfig]) -> None:
+    """Refuse controlled agents unless every perception mode serves the frames on the clock."""
+    if agents is not None and not all(config.frames_on_clock for config in configs.values()):
+        raise ValueError(
+            "controlled agents need every perception mode to serve the frames on the clock (replayer)"
+        )
+
+
+@contextmanager
+def _started(
+    agents: AgentController | None,
+    episodes: Sequence[SceneEpisode],
+    dt: float,
+    device: torch.device,
+    timer: StageTimer,
+) -> Iterator[AgentRollout | None]:
+    """The agents `agents` starts for `episodes` (none without a controller), closed when the rollout leaves."""
+    if agents is None:
+        yield None
+        return
+    with timer.stage("agents"):
+        rollout = agents.start(episodes, dt, device)
+    try:
+        yield rollout
+    finally:
+        rollout.close()
 
 
 def _plan(
@@ -657,6 +707,8 @@ def _plan(
                 window = sensor_windows[row](current, recorded_rows, 0, sensors=request)
             windows.append(window)
             stamps.append(int(episode.times_ns[0]) + ticks[i] * s_to_ns(sim.config.dt))
+        if sim.agent_ticks:
+            windows = _with_controlled(windows, sim.agent_ticks, rows, ticks, episodes)
         observations = live_scenes(
             windows,
             live,
@@ -677,6 +729,32 @@ def _plan(
             turns.append(output.turn_indicator or TurnIndicator.DISABLED)
         published = published_plans(torch.stack(plans).to(device), sim.config.dt)
     return published, torch.tensor(turns, dtype=torch.long, device=device)
+
+
+def _with_controlled(
+    windows: list[T4Scene],
+    agent_ticks: Sequence[ControlledAgents],
+    rows: list[int],
+    ticks: list[int],
+    episodes: Sequence[SceneEpisode],
+) -> list[T4Scene]:
+    """Each window, the recorded rows up to the current tick `ticks[i]` of row `rows[i]`, with the boxes of the tracks a controller drives on its simulated rows (one tick per row, `agent_ticks` from the first tick on) in place of their recorded ones; a window without annotations is left as it is, as its Driver reads no objects."""
+    depth = max(len(window.timestamps_ns) for window in windows)
+    held = agent_ticks[-depth:]
+    first_tick = len(agent_ticks) - len(held)
+    picked = torch.as_tensor(rows, device=held[0].pose.device)
+    stacked = {
+        f"controlled_{name}": torch.stack([getattr(tick, name)[picked] for tick in held], 1)
+        for name in CONTROLLED_RECORD
+    }
+    slot = torch.as_tensor(ticks)[:, None] - (depth - 1) + torch.arange(depth) - first_tick
+    return with_controlled(
+        windows,
+        stacked,
+        torch.where(slot >= 0, slot, -1),
+        torch.stack([episodes[row].origin for row in rows]),
+        [episodes[row].track_ids for row in rows],
+    )
 
 
 def _on_ticks(plan: PlanningOutput, tick_ns: int) -> torch.Tensor:

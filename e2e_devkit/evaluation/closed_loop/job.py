@@ -54,8 +54,9 @@ from e2e_devkit.evaluation.closed_loop.summary import (
     validate_clearance_digests,
 )
 from e2e_devkit.evaluation.closed_loop.traces import write_traces
-from e2e_devkit.evaluation.runtime.construction import build_driver
+from e2e_devkit.evaluation.runtime.construction import build_driver, factory
 from e2e_devkit.evaluation.runtime.inference_identity import inference_identity
+from e2e_devkit.sim.batched.agents import AgentController
 from e2e_devkit.sim.batched.executors import ExecutorSpec, executor_build
 from e2e_devkit.sim.batched.simulator import (
     PERCEPTION,
@@ -75,6 +76,7 @@ CONFIG_KEYS = frozenset(
     {
         "input",
         "driver",
+        "agents",
         "simulator",
         "executor",
         "perturbations",
@@ -534,6 +536,7 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
     sensors = built.sensors
     sims = _simulator_configs(simulator, modes)
     executor = ExecutorSpec(**require_mapping(executor_spec or {}, "executor"))
+    agents_spec, agents = _agents(config.get("agents"), str(target))
     perturbations = tuple(
         Perturbation(**require_mapping(p, "perturbations item"))
         for p in config.get("perturbations") or [{}]
@@ -548,6 +551,7 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
             },
         ),
         "executor": _executor_scope(executor),
+        "agents": agents_spec,
         "center_stride": spec.get("center_stride"),
         "max_rows": spec.get("max_rows"),
     }
@@ -566,10 +570,19 @@ def build_job(config: Mapping[str, Any], device: str) -> tuple[ClosedLoopInput, 
         ),
         scope=scope,
         mining=MiningRules.read(config["mining"]) if "mining" in config else None,
+        agents=agents,
     )
     if isinstance(built, BindsMapResources):
         built.bind_map_resources(source.dataset.osm_resource)
     return source, rules
+
+
+def _agents(spec: Any, device: str) -> tuple[dict[str, Any] | None, AgentController | None]:
+    """The `agents:` specification of a job config and the controller its factory builds on `device`; none to replay every agent."""
+    if spec is None:
+        return None, None
+    spec = dict(require_mapping(spec, "agents"))
+    return spec, factory(spec, device=device)
 
 
 def _executor_scope(executor: ExecutorSpec) -> dict[str, Any]:

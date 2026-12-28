@@ -11,6 +11,8 @@ from e2e_devkit.drivers.constant_velocity import (
 )
 from e2e_devkit.drivers.contract import ModelDriver, Planner, PlannerDataAdapter
 from e2e_devkit.geometry.angles import xy_yaw_to_xy_cos_sin
+from e2e_devkit.geometry.transforms import pose_to_world
+from e2e_devkit.sim.batched.agents import ControlledAgents
 from e2e_devkit.sim.batched.plans import published_plans
 from e2e_devkit.sim.batched.simulator import Episode
 from tests.fixtures.datalist import identified
@@ -31,14 +33,17 @@ class _ForwardPlanner(Planner):
 
 
 class _ForwardAdapter(PlannerDataAdapter):
-    def __init__(self, interval_s):
+    def __init__(self, interval_s, fields):
         self.interval_s = interval_s
+        self.fields = fields
+        self.seen = []
 
     @property
     def requirements(self):
-        return SceneRequirements(fields=frozenset({"ego"}))
+        return SceneRequirements(fields=self.fields)
 
     def _build_input(self, scene):
+        self.seen.append(scene)
         return {"key": plan_key(scene)}
 
     def collate_inputs(self, inputs):
@@ -51,9 +56,61 @@ class _ForwardAdapter(PlannerDataAdapter):
         ]
 
 
-def forward_driver(interval_s: float = 0.1) -> ModelDriver:
-    """A Driver planning the same straight line at every anchor."""
-    return ModelDriver(_ForwardPlanner(interval_s), _ForwardAdapter(interval_s), "test_forward")
+def forward_driver(
+    interval_s: float = 0.1, fields: frozenset[str] = frozenset({"ego"})
+) -> ModelDriver:
+    """A Driver planning the same straight line at every anchor, reading `fields`; its adapter keeps every Scene it was shown (`seen`)."""
+    return ModelDriver(
+        _ForwardPlanner(interval_s), _ForwardAdapter(interval_s, fields), "test_forward"
+    )
+
+
+class PushedCar:
+    """Agents that drive the fixture Scene's car (`make_scene`) forward at `speed` from where it is first recorded; with `reuse_buffer`, every tick's poses are written into one tensor."""
+
+    def __init__(self, speed, reuse_buffer=False):
+        self.speed, self.reuse_buffer = speed, reuse_buffer
+
+    def start(self, episodes, dt, device):
+        return _PushedCarRollout(self.speed, episodes, dt, device, self.reuse_buffer)
+
+
+def pushed_car_agents(speed, device):
+    """A job's `agents:` factory of `PushedCar`; the device is the rollout's."""
+    return PushedCar(speed)
+
+
+class _PushedCarRollout:
+    def __init__(self, speed, episodes, dt, device, reuse_buffer):
+        start = torch.tensor([[18.0, 4.0, 1.0, 0.0]], dtype=torch.float64)
+        self.start = torch.stack([pose_to_world(start, e.origin)[0] for e in episodes]).to(device)
+        self.track = torch.tensor([[e.track_ids.index("car") + 1] for e in episodes], device=device)
+        self.speed, self.dt, self.ticks = speed, dt, 0
+        self.buffer = torch.empty((len(episodes), 1, 4), dtype=torch.float64, device=device)
+        self.reuse_buffer = reuse_buffer
+
+    def reset(self):
+        return self._at(0)
+
+    def step(self, ego_pose, ego_speed, active):
+        self.ticks += 1
+        return self._at(self.ticks)
+
+    def close(self):
+        pass
+
+    def _at(self, tick):
+        heading = self.start[:, 2:4]
+        pose = torch.cat((self.start[:, :2] + heading * self.speed * self.dt * tick, heading), -1)
+        rows = len(pose)
+        return ControlledAgents(
+            pose=self.buffer.copy_(pose[:, None]) if self.reuse_buffer else pose[:, None],
+            velocity=(heading * self.speed)[:, None],
+            size=torch.tensor([1.8, 4.2, 1.5], dtype=torch.float64).expand(rows, 1, 3),
+            z=torch.full((rows, 1), 0.5, dtype=torch.float64),
+            track=self.track,
+            category=torch.full((rows, 1), 3),
+        )
 
 
 class _DriftingPlanner(ConstantVelocityPlanner):

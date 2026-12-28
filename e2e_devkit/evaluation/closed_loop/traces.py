@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import torch
+from t4scene.data.objects import BoxObjects
 
 from e2e_devkit.common.artifact_io import write_text_atomic
 from e2e_devkit.common.timing import NO_TIMING, StageTimer
@@ -18,9 +20,10 @@ from e2e_devkit.evaluation.closed_loop.segments import (
 from e2e_devkit.evaluation.closed_loop.summary import Route
 from e2e_devkit.geometry.angles import cos_sin_to_yaw, xy_yaw_to_xy_cos_sin
 from e2e_devkit.geometry.arrays import float64
+from e2e_devkit.sim.batched.agents import controlled_boxes
 from e2e_devkit.sim.batched.simulator import TERMINATIONS
 
-TRACE_FORMAT = 4
+TRACE_FORMAT = 5
 
 
 def route_stem(route_id: str, frames: int) -> str:
@@ -133,9 +136,29 @@ def _step_lines(
                 "brake_accel_mps2": None
                 if row["teleported"][k]
                 else float((following[k] - speed[k]) / dt),
+                **({"agents": _controlled(row, k)} if "controlled_track" in row else {}),
             }
         )
     return lines
+
+
+def _controlled(row: dict, k: int) -> list[list[float]]:
+    """The agents a controller served on tick `k`, each `[track number, category, x, y, yaw, vx, vy, width, length, height, z]`: its episode track number, its category (`PerceptionLabelV1` + 1), its box centre, heading and velocity in the world frame, its size and the height of its centre in the stored Scene axes."""
+    present = row["controlled_track"][k] > 0
+    pose = row["controlled_pose"][k][present]
+    yaw = cos_sin_to_yaw(float64(pose[:, 2:4])).numpy()
+    velocity = row["controlled_velocity"][k][present]
+    size, z = row["controlled_size"][k][present], row["controlled_z"][k][present]
+    values = np.column_stack((pose[:, :2], yaw, velocity, size, z)).round(4).tolist()
+    return [
+        [int(number), int(category), *value]
+        for number, category, value in zip(
+            row["controlled_track"][k][present].tolist(),
+            row["controlled_category"][k][present].tolist(),
+            values,
+            strict=True,
+        )
+    ]
 
 
 def _end_line(host: dict, index: int, goal: np.ndarray, settings: dict) -> dict:
@@ -171,8 +194,10 @@ class RolloutTrace:
     It holds the recorded start row, the data list's row it was selected by, that start row's frame
     id and the episode's recorded frames. Per live tick it holds the ego pose ``poses`` `(K, 4)`
     `[x, y, cos, sin]` in the recording's axes, its speed ``speeds`` `(K,)`, the served recorded row
-    counted from the start row (``served``) and whether the ego was in an at-fault collision
-    (``collisions``).
+    counted from the start row (``served``), whether the ego was in an at-fault collision
+    (``collisions``), and the agents a controller served (``agents``:
+    `[track number, category, x, y, yaw, vx, vy, width, length, height, z]` each; None for a route
+    without a controller).
     """
 
     start_row: int
@@ -183,6 +208,22 @@ class RolloutTrace:
     speeds: torch.Tensor
     served: list[int]
     collisions: list[bool]
+    agents: list[list[list[float]]] | None
+
+    def served_boxes(self, tick: int, track_ids: Sequence[str], origin: np.ndarray) -> BoxObjects:
+        """The boxes of the agents a controller served on `tick`, in the axes of a Scene posed at `origin` `(4,)` `[x, y, cos, sin]` in the world frame (`scene_center_pose`), named by the episode's `track_ids` (`track_numbering`)."""
+        if self.agents is None:
+            raise ValueError("this route's agents were replayed: its trace holds no served agents")
+        entries = np.asarray(self.agents[tick], dtype=np.float64).reshape(-1, 11)
+        return controlled_boxes(
+            xy_yaw_to_xy_cos_sin(float64(entries[:, 2:5])).numpy(),
+            entries[:, 5:7],
+            entries[:, 7:10],
+            entries[:, 10],
+            entries[:, 1].astype(np.int64),
+            [track_ids[int(number) - 1] for number in entries[:, 0]],
+            origin,
+        )
 
 
 def read_trace(path: Path) -> RolloutTrace:
@@ -208,6 +249,7 @@ def read_trace(path: Path) -> RolloutTrace:
         speeds=float64([step["speed"] for step in steps]),
         served=[int(step["rec_idx"]) for step in steps],
         collisions=[bool(step["collision"]) for step in steps],
+        agents=[step["agents"] for step in steps] if steps and "agents" in steps[0] else None,
     )
 
 

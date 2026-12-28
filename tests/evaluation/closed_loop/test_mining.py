@@ -450,6 +450,37 @@ def test_a_label_behind_its_recording_on_a_slope_stands_on_the_ground_under_it()
     assert _label_ground(label, route, ground, lead)[1].tolist() == [False]
 
 
+def test_a_kept_scene_holds_the_car_where_its_controller_drove_it(tmp_path) -> None:
+    """The fixture's car driven at 0.5 m/s by a controller: in a kept Scene it moves 0.05 m per row on the rows the rollout simulated, where the recording has it standing, and stands on the rows before the rollout."""
+    agents = {"factory": "tests.fixtures.closed_loop:pushed_car_agents", "kwargs": {"speed": 0.5}}
+    simulator = {
+        "perception_mode": "replayer",
+        "replan_steps": 1,
+        "goal_reach_m": 0.5,
+        "episode_s": 8.0,
+    }
+    record, scenes, _ = _mine_drifting(tmp_path, agents=agents, simulator=simulator)
+
+    assert scenes
+    kept = [entry for entry in record["credited"] if entry["label"] == "kept"]
+    for scene, entry in zip(scenes, kept, strict=True):
+        rows = range(len(scene.timestamps_ns))
+        cars = {
+            row: boxes.positions[list(boxes.track_ids).index("car"), :2]
+            for row in rows
+            if "car" in (boxes := scene.annotations.at(row).boxes).track_ids
+        }
+        first = scene.current_index - entry["tick"]
+        last = scene.current_index + record["offence_tick"] - entry["tick"]
+        driven = [row for row in cars if first <= row <= last]
+        moved = np.linalg.norm(np.diff([cars[row] for row in driven], axis=0), axis=-1)
+        assert len(moved) >= 2
+        np.testing.assert_allclose(moved, 0.05, atol=1e-6)
+        before = [row for row in cars if row < first]
+        stood = np.linalg.norm(np.diff([cars[row] for row in before], axis=0), axis=-1)
+        np.testing.assert_allclose(stood, 0.0, atol=1e-6)
+
+
 def test_a_kept_scene_keeps_hazard_lights_on_its_future_rows(tmp_path) -> None:
     from dataclasses import replace
 

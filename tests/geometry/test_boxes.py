@@ -18,11 +18,21 @@ from e2e_devkit.geometry.boxes import (
     boxes_intersect,
     boxes_near,
     ego_box,
+    ego_box_centres,
     enclosing_boxes_at_yaw,
     grouped_box_clearance,
 )
 
 EGO_SHAPE = (4.0, 5.0, 2.0)
+
+
+def test_the_ego_box_centre_lies_ahead_of_base_link_and_back():
+    """A box reaching 4 m ahead with a 5 m length is centred 1.5 m ahead of base_link, along the heading."""
+    shape = torch.tensor(EGO_SHAPE, dtype=torch.float64)
+    poses = torch.tensor([[1.0, 2.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]], dtype=torch.float64)
+    centres = ego_box_centres(shape, poses)
+    torch.testing.assert_close(centres[:, :2], torch.tensor([[2.5, 2.0], [0.0, 1.5]]).double())
+    torch.testing.assert_close(ego_box_centres(shape, centres, inverse=True), poses)
 
 
 def test_enclosing_boxes_of_packed_polygons_at_distinct_yaws():

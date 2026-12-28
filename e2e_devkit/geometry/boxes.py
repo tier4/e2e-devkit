@@ -134,6 +134,15 @@ def ego_box(ego_shape: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.
     return front - length / 2, length, width
 
 
+def ego_box_centres(
+    ego_shape: torch.Tensor, poses: torch.Tensor, *, inverse: bool = False
+) -> torch.Tensor:
+    """Return the poses `(..., 4)` `[x, y, cos, sin]` of the centre of the ego box of `ego_shape` (`ego_box`) at base_link poses `poses` `(..., 4)`, or with `inverse` the base_link poses of the boxes centred at `poses`: each moved along its heading by the box's centre offset."""
+    offset = ego_box(ego_shape)[0].to(poses)
+    ahead = (-offset if inverse else offset)[..., None] * poses[..., 2:4]
+    return torch.cat((poses[..., :2] + ahead, poses[..., 2:4]), dim=-1)
+
+
 def ego_box_reach(ego_shape: torch.Tensor) -> torch.Tensor:
     """Return the distance `(...)` from the pose to the farthest corner of the ego box of each `ego_shape` `(..., 3+)`."""
     offset, length, width = ego_box(ego_shape)

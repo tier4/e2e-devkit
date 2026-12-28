@@ -281,7 +281,7 @@ def test_a_window_of_rows_reads_as_each_row_does(polygon_policy):
         expected, expected_rows = _per_row(sequence, start, stop, polygon_policy)
         assert found.track_ids == tuple(i for one in expected for i in one.track_ids)
         assert rows.tolist() == expected_rows
-        for name in ("xy", "heading", "width", "length", "velocity", "label"):
+        for name in ("xy", "heading", "width", "length", "velocity", "label", "z", "height"):
             got = getattr(found, name)
             want = np.concatenate([getattr(one, name) for one in expected] or [got[:0]])
             assert got.dtype == want.dtype
@@ -450,3 +450,26 @@ def test_a_window_raises_the_first_refusing_row_s_error():
         sequence_row_boxes(sequence, 0, 5)
     with pytest.raises(ValueError, match="object headings"):
         sequence_row_boxes(sequence, 2, 5)
+
+
+def test_a_placed_box_replaces_its_track_on_its_row_only():
+    """Track a placed on row 0 and track b on row 1 of rows that both hold a and b: the other car of each row keeps its recorded box."""
+    from t4scene.data.objects import ObjectSequence
+
+    from e2e_devkit.data.annotations import with_track_boxes
+
+    placed = BoxObjects(
+        positions=np.array([[50.0, 50.0, 0.0], [60.0, 60.0, 0.0]]),
+        headings=np.zeros(2),
+        dimensions=np.ones((2, 3)),
+        labels=np.array([PerceptionLabelV1.CAR, PerceptionLabelV1.CAR]),
+        track_ids=("a", "b"),
+    )
+    sequence = with_track_boxes(ObjectSequence.from_frames([_row(), _row()]), placed, [0, 1])
+    rows = [row_boxes(sequence.at(row)) for row in (0, 1)]
+    assert [sorted(boxes.track_ids) for boxes in rows] == [["a", "b", "ped"]] * 2
+    where = [dict(zip(b.track_ids, b.xy.tolist(), strict=True)) for b in rows]
+    assert [{car: row[car] for car in "ab"} for row in where] == [
+        {"a": [50.0, 50.0], "b": [3.0, 4.0]},
+        {"a": [1.0, 2.0], "b": [60.0, 60.0]},
+    ]

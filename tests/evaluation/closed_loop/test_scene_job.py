@@ -23,7 +23,7 @@ from e2e_devkit.evaluation.contacts.collisions import ContactKind
 from e2e_devkit.sim.batched.executors import ExecutorSpec
 from e2e_devkit.sim.batched.scene_episodes import build_scene_episode
 from e2e_devkit.sim.batched.simulator import PERCEPTION
-from tests.fixtures.closed_loop import forward_driver
+from tests.fixtures.closed_loop import PushedCar, forward_driver
 from tests.fixtures.scene import edit_recording, make_scene
 
 HISTORY, STEPS, START = 3, 6, 30
@@ -34,7 +34,13 @@ CLOCK = replace(PERCEPTION["replayer"], replan_steps=1, goal_reach_m=0.0, diverg
 def recorded_episodes(stored, starts, frames, history):
     ranges = stored.read_ranges(starts, frames, history)
     return [
-        build_scene_episode(value, start, history, is_recording=stored.is_recording)
+        build_scene_episode(
+            value,
+            start,
+            history,
+            is_recording=stored.is_recording,
+            map_sha256=stored.map_sha256,
+        )
         for value, start in zip(ranges, starts, strict=True)
     ]
 
@@ -273,6 +279,55 @@ def test_the_clearance_to_a_replayed_agent_is_measured_while_it_is_annotated(tmp
     assert torch.isinf(clearance).nonzero().flatten().tolist() == [4]
     assert float(clearance[0]) == pytest.approx(float(clearance[5]))
     assert episode.agents.shape[-1] == 6
+
+
+@pytest.mark.parametrize("reuse_buffer", [False, True])
+def test_controlled_agents_replace_their_recording_for_the_simulator_and_the_driver(
+    tmp_path, reuse_buffer
+):
+    directory = make_scene(tmp_path)
+    stored = StoredScene(directory, directory.relative_to(tmp_path).as_posix())
+    episode = recorded_episodes(stored, [START], [STEPS], HISTORY)[0]
+    driver = forward_driver(fields=frozenset({"ego", "annotations"}))
+    agents = PushedCar(speed=2.0, reuse_buffer=reuse_buffer)
+    out = roll_out_scenes(
+        driver, [episode], CLOCK, torch.device("cpu"), history_frames=HISTORY, agents=agents
+    )
+    with pytest.raises(ValueError, match="simulation clock"):
+        roll_out_scenes(
+            forward_driver(),
+            [episode],
+            PERCEPTION["reproducer"],
+            torch.device("cpu"),
+            history_frames=HISTORY,
+            agents=agents,
+        )
+    stored.close()
+
+    number = episode.track_ids.index("car") + 1
+    served = out["agent_id"][0] == number
+    assert served.sum(-1).tolist() == [1] * served.shape[0]
+    poses = out["agent_pose"][0][served]
+    travelled = torch.linalg.vector_norm(poses[:, :2] - poses[0, :2], dim=-1)
+    torch.testing.assert_close(travelled, 0.2 * torch.arange(len(poses), dtype=travelled.dtype))
+    recorded = out["controlled_pose"][0, : len(poses), 0]
+    driven = torch.linalg.vector_norm(recorded[:, :2] - recorded[0, :2], dim=-1)
+    torch.testing.assert_close(driven, travelled)
+    # The recording lacks the car on frame 34, the fifth tick; the controller still drives it.
+    assert torch.isfinite(out["clearance_m"][0]).all()
+
+    last = driver.adapter.seen[-1]
+    rows = range(last.current_index + 1)
+    boxes = [last.annotations.at(row).boxes for row in rows]
+    cars = [b.positions[list(b.track_ids).index("car"), :2] for b in boxes if "car" in b.track_ids]
+    steps = np.linalg.norm(np.diff(np.asarray(cars), axis=0), axis=-1)
+    np.testing.assert_allclose(steps, 0.2, atol=1e-9)
+    simulated = boxes[-1]
+    car = list(simulated.track_ids).index("car")
+    orientation = np.ma.asarray(simulated.orientations)[car]
+    assert not np.ma.getmaskarray(orientation).any()
+    yaw = 2 * np.arctan2(orientation[2], orientation[3])
+    np.testing.assert_allclose(yaw, np.ma.asarray(simulated.headings)[car], atol=1e-9)
 
 
 def test_episodes_read_together_equal_episodes_read_alone(tmp_path):

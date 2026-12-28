@@ -7,9 +7,10 @@ recorded agents and the road border becomes a training Scene.
 A training Scene is the recorded window of the credited frame (its history and the label's horizon
 of future rows), placed around the simulated ego. The ego's history is the one the driver was shown
 on that tick, read through the route's sensor lags and steering bias. Its future is the repaired
-label in physical units with the recorded turn indicators. The agents, map, signals and route are
-the recording's. It carries no sensor payloads: the recording's images and sweeps stay reachable
-through its recording id and row times.
+label in physical units with the recorded turn indicators. The agents are the recording's, except
+the tracks a controller drove, which stand where it drove them on every row the rollout simulated.
+The map, signals and route are the recording's. It carries no sensor payloads: the recording's
+images and sweeps stay reachable through its recording id and row times.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from e2e_devkit.geometry.polylines import interpolate_at_frames
 from e2e_devkit.geometry.segments import nearest_segment
 from e2e_devkit.geometry.transforms import pose_to_local, pose_to_world
 from e2e_devkit.maps.batch_borders import SAME_LEVEL_GRADE, SAME_LEVEL_M, BatchBorders
+from e2e_devkit.sim.batched.agents import CONTROLLED_RECORD, with_controlled
 from e2e_devkit.sim.batched.metrics import agent_boxes, ego_frame_box
 from e2e_devkit.sim.batched.poses import EGO_YAW_RATE_INDEX
 from e2e_devkit.sim.batched.scene_episodes import SceneEpisode, build_scene_episode
@@ -198,6 +200,24 @@ def repair_labels(
                     offsets[0][kept.cpu()].tolist(), offsets[1][kept.cpu()].tolist(), strict=True
                 )
             ]
+            if "controlled_track" in results:
+                driven = row[mine].to(device)
+                last = (results["active"].sum(-1)[driven] - 1).cpu()
+                span = (
+                    tick[mine][:, None]
+                    - (history_frames - 1)
+                    + torch.arange(history_frames + steps)
+                )
+                windows = with_controlled(
+                    windows,
+                    {
+                        f"controlled_{name}": results[f"controlled_{name}"][driven]
+                        for name in CONTROLLED_RECORD
+                    },
+                    torch.where((span >= 0) & (span <= last[:, None]), span, -1),
+                    torch.stack([sources[s].origin for s in offsets[0][kept.cpu()].tolist()]),
+                    [episodes[e].track_ids for e in row[mine].tolist()],
+                )
             turns = _future_turns(windows, history_frames)
             shifts = [perturbations[e] for e in row[mine].tolist()]
             scenes = _scenes(
@@ -302,7 +322,13 @@ def _read(
     """
     ranges = store.read_ranges(starts.tolist(), counts.tolist(), history_frames)
     return [
-        build_scene_episode(value, start, history_frames, is_recording=store.is_recording)
+        build_scene_episode(
+            value,
+            start,
+            history_frames,
+            is_recording=store.is_recording,
+            map_sha256=store.map_sha256,
+        )
         for value, start in zip(ranges, starts.tolist(), strict=True)
     ]
 

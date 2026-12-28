@@ -188,6 +188,15 @@ the observation can use it only at its recorded ego pose.
   angle, atan(wheel base x yaw rate / speed) of each tick at the speed it started with, within
   +-0.7 rad, the last angle held below 0.5 m/s, and the yaw rate of its pose change; an episode
   starts from the recorded speed and steering history.
+- `agents` (optional, `{factory, kwargs}`) names a model that drives agents in place of their
+  recording; leave it out (or `null`) to replay every agent. The factory receives `device` and returns
+  a `sim.batched.agents.AgentController`, whose `start(episodes, dt, device)` gives the batch's
+  `AgentRollout`: `reset()` and then `step(ego_pose, ego_speed, active)` once per tick return the
+  `ControlledAgents` it drives, decided from the ego state at the start of the tick, as the ego's
+  plan is. Every served frame then holds them in place of the recorded slots of the same tracks (the
+  clearances, the served agents and the judging all read them), and the Driver's window holds their
+  simulated boxes on the rows simulated so far. Agents tick on the simulation clock, one tick per
+  recorded frame, so the job refuses them unless every row runs under `replayer`.
 - `perturbations` is a list of `{start_lateral_m, steering_bias_rad, observed_speed_lag_s,
   observed_accel_lag_s}`; every row is rolled out once under each (the route ends `~p<k>` when there are several
   and the segment row has a `perturbation` field). The ego starts `start_lateral_m` to the left of its recorded
@@ -269,7 +278,10 @@ the observation can use it only at its recorded ego pose.
   on that tick (read through the route's speed and acceleration lags and steering bias), its future
   rows are the repaired label in physical units (pose, velocity, acceleration, yaw rate, and the tire
   angle of its speed and yaw rate; the recorded turn indicators and their availability; each step
-  standing on the recorded ground under it), and the agents, map, signals and route are the recording's. A
+  standing on the recorded ground under it), the agents are the recording's but for the tracks an
+  `agents` controller drove, which stand where it drove them on every row the rollout simulated, and
+  the map, signals and route are the recording's. The label's agent clearance is still measured
+  against the recorded agents. A
   Scene carries no sensor payloads, even when the input Scenes store them inline; the recording's
   images and sweeps stay reachable through its `recording_id` and row times. Its
   `scene_id` is `<recorded window id>/mined/<route>/<tick>` and it is tagged `mined:<offence>`. A
@@ -319,7 +331,7 @@ Per run directory:
 | `failures.csv` | The rows that could not be rolled out, with the error. |
 | `summary.json` | `groups`: each group's pooled metrics and pass counts; `all`: their totals and the pass rate. |
 | `run.json`, `rank_<rank>.json` | The run's scope and each rank's record. |
-| `rollouts/driver/<route>_0_<frames>.rollout.jsonl` | The per-tick trace. |
+| `rollouts/driver/<route>_0_<frames>.rollout.jsonl` | The per-tick trace; with `agents`, each tick also lists the agents the controller served (`[track number, category, x, y, yaw, vx, vy, width, length, height, z]`), which `t4e2e visualize --rollout` draws in place of their recorded boxes. |
 
 The summaries pool the rollouts of both perception
 modes; split them by the rows' `perception_mode`, as the `reproducer` block (repeats, snaps) means
@@ -401,8 +413,8 @@ backs the simulation:
   that frame; the ego's pose never chooses it.
 - **The map follows the ego.** The map and route are static: they describe the road around the
   simulated ego, not around the recorded one.
-- **Only the ego is simulated.** The ego follows its plans and is never unstuck or teleported to
-  the recording, so the `snap` condition always holds.
+- **Only the ego is simulated**, and the agents a job's `agents` controller drives. The ego follows
+  its plans and is never unstuck or teleported to the recording, so the `snap` condition always holds.
 - **Deviation is measured over the whole recorded path**, since the served frame no longer tells
   where the ego is. A route that passes the same place twice belongs to the `reproducer`.
 - **The scene plays to its end.** A route ends at its goal (within 5 m of the last recorded pose)

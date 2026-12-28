@@ -9,6 +9,7 @@ import torch
 
 from e2e_devkit.geometry.polylines import (
     arc_lengths,
+    chord_breaks,
     interpolate_at_arc,
     interpolate_poses,
     point_headings,
@@ -18,6 +19,7 @@ from e2e_devkit.geometry.polylines import (
     segment_lengths,
     thinning_mask,
 )
+from e2e_devkit.geometry.segments import segment_projection
 
 
 def f64(values) -> torch.Tensor:
@@ -147,3 +149,18 @@ def test_values_per_frame_are_read_at_fractional_frames_without_spreading_an_unk
     places = torch.tensor([[0.5, 2.0, -1.0], [0.25, 1.0, 3.0]], dtype=torch.float64)
     read = interpolate_at_frames(values, places, torch.tensor([3, 2]))
     assert read[..., 0].tolist() == [[5.0, 20.0, 0.0], [5.5, 7.0, 7.0]]
+
+
+def test_chord_breaks_keep_chords_on_the_polyline():
+    straight = torch.stack((torch.arange(25.0) * 5.0, torch.zeros(25)), -1).double()
+    turn = torch.linspace(0.0, 1.5 * math.pi, 25, dtype=torch.float64)
+    loop = torch.stack((8.0 * turn.sin(), 8.0 * (1.0 - turn.cos())), -1)
+    valid = torch.ones(2, 25, dtype=torch.bool)
+    valid[1, 20:] = False
+    kept = chord_breaks(torch.stack((straight, loop)), valid, 0.5, 40.0)
+    assert torch.nonzero(kept[0])[:, 0].tolist() == [0, 8, 16, 24]
+    assert not kept[1, 20:].any() and kept[1, 0] and kept[1, 19]
+    picked = torch.nonzero(kept[1])[:, 0].tolist()
+    for a, b in zip(picked, picked[1:], strict=False):
+        _, gap = segment_projection(loop[a + 1 : b], loop[a][None], loop[b][None])
+        assert gap.numel() == 0 or float(gap.max()) <= 0.5

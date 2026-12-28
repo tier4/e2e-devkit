@@ -81,12 +81,13 @@ def _render_rollouts(
                     f" {scene_dir} in the data list"
                 )
         span = stored.read(first, last + 1, first)
+        served_tracks = _episode_tracks(stored, lead)
         with VideoWriter(
             args.output, fps=args.fps or float(NOMINAL_RATE_HZ), crf=args.crf
         ) as writer:
             for k, served in enumerate(lead.served):
                 row = lead.start_row + served - first
-                scene = replace(span, current_index=row).slice_time(row, row + 1).reanchor()
+                scene = _drawn_window(span, row, lead, k, served_tracks, scene_dir)
                 drawn = {}
                 for label, trace in traces.items():
                     tick = min(k, len(trace.served) - 1)
@@ -106,6 +107,32 @@ def _render_rollouts(
         source.close()
     print(args.output)
     return 0
+
+
+def _episode_tracks(stored, trace) -> tuple[str, ...] | None:
+    """The Scene track id of each track number of the episode of `trace` (`track_numbering`), read from `stored`; None when its agents were replayed."""
+    from e2e_devkit.data.scene_boxes import sequence_row_boxes
+    from e2e_devkit.sim.batched.scene_episodes import track_numbering
+
+    if trace.agents is None:
+        return None
+    episode = stored.read(trace.start_row, trace.start_row + trace.frames, trace.start_row)
+    return track_numbering(sequence_row_boxes(episode.annotations)[0].track_ids)
+
+
+def _drawn_window(span, row: int, trace, tick: int, tracks, scene_dir: str):
+    """Row `row` of `span` re-anchored for drawing, with the agents `trace` served on `tick` in place of their recorded boxes when a controller drove them (`tracks` names its track numbers)."""
+    from e2e_devkit.data.annotations import with_track_boxes
+    from e2e_devkit.data.scene_pose import scene_center_pose
+
+    scene = replace(span, current_index=row).slice_time(row, row + 1)
+    if tracks is None:
+        return scene.reanchor()
+    if scene.annotations is None:
+        fail(f"{scene_dir} has no annotations to draw the served agents in")
+    boxes = trace.served_boxes(tick, tracks, scene_center_pose(span))
+    rows = np.zeros(len(boxes), dtype=np.int64)
+    return replace(scene, annotations=with_track_boxes(scene.annotations, boxes, rows)).reanchor()
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
