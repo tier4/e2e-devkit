@@ -34,7 +34,12 @@ from e2e_devkit.common.launch import (
     write_rank_record,
 )
 from e2e_devkit.common.timing import NO_TIMING, StageTimer
-from e2e_devkit.common.validation import require_int, require_mapping, require_rank
+from e2e_devkit.common.validation import (
+    require_bool,
+    require_int,
+    require_mapping,
+    require_rank,
+)
 from e2e_devkit.data.t4.datalists import (
     AnchorDataList,
     RangeDataList,
@@ -85,7 +90,14 @@ CONFIG_KEYS = frozenset(
 
 
 SIMULATOR_KEYS = frozenset(
-    {"perception_mode", "replan_steps", "goal_reach_m", "episode_s", "max_steps_per_frame"}
+    {
+        "perception_mode",
+        "replan_steps",
+        "goal_reach_m",
+        "goal_on_arrival",
+        "episode_s",
+        "max_steps_per_frame",
+    }
 )
 
 
@@ -157,7 +169,8 @@ def run_rank(
     """Roll out this rank's share of ``source``, judge each rollout under ``rules``.
 
     The rank takes every ``world_size``-th route from ``rank`` and writes ``segments_<rank>.jsonl``,
-    ``tdigests_<rank>.jsonl``, ``failures_<rank>.csv``, the record ``rank_<rank>.json`` and, under
+    ``tdigests_<rank>.jsonl``, ``failures_<rank>.csv``, the record ``rank_<rank>.json`` (with the
+    routes restarted pieces of its routes ran as, ``restarts``) and, under
     ``rollouts/<group key>/``, one trace per route. ``timer`` times the stages.
     """
     rank, world_size = require_rank(rank, world_size)
@@ -184,6 +197,8 @@ def run_rank(
     if source.mining is not None and source.mining.label is not None:
         writer.path.mkdir(parents=True)
     for batch in source.batches(rank, world_size, failures, timer):
+        for job in batch.jobs:
+            position.setdefault((job.key, job.entry.route_id), len(position))
         if source.mining is not None:
             for job, record in zip(batch.jobs, batch.mined, strict=True):
                 mined.append((position[(job.key, job.entry.route_id)], json.dumps(record)))
@@ -231,6 +246,8 @@ def run_rank(
         scope=scope,
         input=input_identity,
         routes=[list(route) for route in assigned],
+        restarts=[route for _, route in list(position)[len(assigned) :]]
+        + [route for route, _ in failures if route not in {r for _, r in position}],
         failed=[route for route, _ in failures],
         elapsed_sec=time.perf_counter() - started,
     )
@@ -241,20 +258,28 @@ def _check_rank(
     rank_sidecars: list[dict],
     rank_failures: list[list[str]],
     routes: Sequence[Sequence[str]],
+    restarts: Sequence[str],
 ) -> None:
-    """Refuse a rank whose rows, digests and failures are not exactly its assigned routes."""
+    """Refuse a rank whose rows, digests and failures are not exactly its assigned and restarted routes."""
     identities = [(row["group"], row["route"]) for row in rank_rows]
     assigned = {(group, route) for group, route in routes}
+    restarted = set(restarts)
+    if len(restarted) != len(restarts) or restarted & {r for _, r in assigned}:
+        raise ValueError("a rank lists a restarted route twice or as an assigned one")
     failed = {route for route, _ in rank_failures}
-    if len(identities) != len(set(identities)) or not set(identities) <= assigned:
-        raise ValueError("a rank's rows are not routes it was assigned, once each")
+    if len(identities) != len(set(identities)) or not all(
+        identity in assigned or identity[1] in restarted for identity in identities
+    ):
+        raise ValueError("a rank's rows are not routes it was assigned or restarted, once each")
     if len(failed) != len(rank_failures):
         raise ValueError("a rank lists a failed route twice")
     side_ids = [side["route"] for side in rank_sidecars]
     if len(side_ids) != len(set(side_ids)) or not set(side_ids) <= {r for _, r in identities}:
         raise ValueError("digest identities do not match segment rows")
-    if len(identities) + len(failed) != len(assigned):
-        raise ValueError("a rank's rows and failures are not exactly its assigned routes")
+    if len(identities) + len(failed) != len(assigned) + len(restarted):
+        raise ValueError(
+            "a rank's rows and failures are not exactly its assigned and restarted routes"
+        )
     validate_clearance_digests(rank_rows, rank_sidecars)
 
 
@@ -313,7 +338,13 @@ def merge_ranks(rank_dirs: Sequence[Path], output_dir: Path) -> dict:
             [row["route"], row["error"]]
             for row in read_csv_rows(directory / f"failures_{rank}.csv")
         ]
-        _check_rank(rank_rows, rank_sidecars, rank_failures, records[rank]["routes"])
+        _check_rank(
+            rank_rows,
+            rank_sidecars,
+            rank_failures,
+            records[rank]["routes"],
+            records[rank]["restarts"],
+        )
         rows += rank_rows
         sidecars += rank_sidecars
         failures += rank_failures
@@ -363,6 +394,7 @@ def merge_ranks(rank_dirs: Sequence[Path], output_dir: Path) -> dict:
             "world_size": len(rank_dirs),
             "num_completed": len(rows),
             "num_failed": len(failures),
+            "num_restarted": sum(len(record["restarts"]) for record in records),
         },
     )
     return summary
@@ -492,6 +524,10 @@ def _simulator_configs(simulator: Mapping[str, Any], modes: set[str]) -> dict[st
                 minimum=1,
             ),
             goal_reach_m=float(simulator.get("goal_reach_m", PERCEPTION[name].goal_reach_m)),
+            goal_on_arrival=require_bool(
+                simulator.get("goal_on_arrival", PERCEPTION[name].goal_on_arrival),
+                "goal_on_arrival",
+            ),
             max_steps_per_frame=require_int(
                 simulator.get("max_steps_per_frame", PERCEPTION[name].max_steps_per_frame),
                 "max_steps_per_frame",

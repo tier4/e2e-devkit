@@ -9,6 +9,7 @@ the job config, judges the batches and writes the rank's files.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from types import SimpleNamespace
@@ -33,11 +34,16 @@ from e2e_devkit.data.t4.stored import NO_SENSORS, SensorRequest, StoredScene
 from e2e_devkit.drivers.contract import Closes, Driver
 from e2e_devkit.evaluation.closed_loop.judging import RowScene, judge_rollout
 from e2e_devkit.evaluation.closed_loop.label_repair import repair_labels
-from e2e_devkit.evaluation.closed_loop.mining import LabelRules, MiningRules, mined_records
+from e2e_devkit.evaluation.closed_loop.mining import (
+    LabelRules,
+    MiningRules,
+    mined_records,
+    offending,
+)
 from e2e_devkit.evaluation.closed_loop.summary import Route
 from e2e_devkit.evaluation.runtime.bisect import split_on_failure
 from e2e_devkit.geometry.angles import unwrap_yaws, xy_yaw_to_xy_cos_sin
-from e2e_devkit.geometry.polylines import interpolate_at_frames
+from e2e_devkit.geometry.polylines import arc_lengths, interpolate_at_frames
 from e2e_devkit.maps.batch_borders import SAME_LEVEL_GRADE, SAME_LEVEL_M, BatchBorders
 from e2e_devkit.sim.batched.executors import ExecutorFactory, ExecutorSpec
 from e2e_devkit.sim.batched.metrics import NEAR_MISS_M, Clearances, ServedAgents
@@ -73,7 +79,8 @@ class Batch:
     When the job mines, ``mined`` holds each route's mining record in job order
     (``mining.mined_records``). When its rules have label settings, those records carry the label
     decision of every credited frame and ``scenes`` the training Scenes of the kept frames
-    (``label_repair.repair_labels``).
+    (``label_repair.repair_labels``). When its rules restart routes
+    (``MiningRules.restart_gap_s``), ``restarts`` holds the rows its routes start again from.
     """
 
     jobs: list
@@ -82,6 +89,7 @@ class Batch:
     settings: dict[str, Any]
     mined: list[dict[str, Any]] = field(default_factory=list)
     scenes: list[T4Scene] = field(default_factory=list)
+    restarts: list[EpisodeRow] = field(default_factory=list)
 
 
 class ClosedLoopInput(Protocol):
@@ -212,6 +220,25 @@ class SceneInput:
         }
         if self.mining is not None and self.mining.label is not None:
             self.label_steps(self.mining.label)
+        if self._restarts_routes:
+            if not isinstance(self.data_list, RangeDataList):
+                raise ValueError(
+                    "routes restart only from a range data list, which gives their ends"
+                )
+            self._restart_gap_rows()
+
+    @property
+    def _restarts_routes(self) -> bool:
+        """Whether a rollout ends on its first offence and its route starts again (`MiningRules.restart_gap_s`)."""
+        return self.mining is not None and self.mining.restart_gap_s is not None
+
+    def _restart_gap_rows(self) -> int:
+        """The rows between the frame a rollout ended on and the row its route starts again from: `MiningRules.restart_gap_s` on the input's frame grid, refused off the grid."""
+        if self.mining is None or self.mining.restart_gap_s is None:
+            raise ValueError("the job's mining rules restart no route")
+        return grid_steps(
+            s_to_ns(self.mining.restart_gap_s), self.frame_interval_ns, "mining.restart_gap_s"
+        )
 
     @property
     def dataset(self) -> RangeIndex:
@@ -267,35 +294,44 @@ class SceneInput:
     ) -> Iterator[Batch]:
         """Roll this rank's rows out batch by batch.
 
-        The rank holds one map store with as many maps as one batch uses. A map is decoded once
-        while consecutive batches (grouped by map) use it, and the map caches keyed on it hold
-        across them. A row alone that cannot be read, rolled out or judged is a failure; a failing
-        batch is split in halves to find them.
+        The rank holds one map store with as many maps as one batch uses (every map of the rank
+        when routes restart). A map is decoded once while consecutive batches (grouped by map) use
+        it, and the map caches keyed on it hold across them. A row alone that cannot be read,
+        rolled out or judged is a failure; a failing batch is split in halves to find them. When
+        routes restart (``MiningRules.restart_gap_s``), the rows they start again from are rolled
+        out in a round after the rows before them, until no route restarts.
         """
         rows = self.rows(rank, world_size)
         keys = {scene: self.data_list.map_key(scene) for scene in {row.scene for row in rows}}
         batches = _batches(rows, keys, self.batch_size)
         maps = MapResourceStore(
-            max_maps=max([1, *(len({keys[row.scene] for row in batch}) for batch in batches)])
+            max_maps=max(1, len(set(keys.values())))
+            if self._restarts_routes
+            else max([1, *(len({keys[row.scene] for row in batch}) for batch in batches)])
         )
         opened: dict[str, StoredScene] = {}
         try:
-            for batch in batches:
-                found: list[Batch] = []
+            while batches:
+                restarts: list[EpisodeRow] = []
+                for batch in batches:
+                    found: list[Batch] = []
 
-                def roll_out(part: Sequence[EpisodeRow], found: list[Batch] = found) -> None:
-                    found.append(self._roll_out(part, maps, timer, opened))
+                    def roll_out(part: Sequence[EpisodeRow], found: list[Batch] = found) -> None:
+                        found.append(self._roll_out(part, maps, timer, opened))
 
-                def fail(row: EpisodeRow, error: Exception) -> None:
-                    logger.warning("closed-loop row %s failed: %s", row.token, error)
-                    failures.append((row.token, repr(error)))
+                    def fail(row: EpisodeRow, error: Exception) -> None:
+                        logger.warning("closed-loop row %s failed: %s", row.token, error)
+                        failures.append((row.token, repr(error)))
 
-                # A recording spans consecutive batches: keep the ones this batch reads, close
-                # the rest before it runs, so only one batch's recordings are ever open.
-                for scene in opened.keys() - {row.scene for row in batch}:
-                    opened.pop(scene).close()
-                split_on_failure(batch, roll_out, fail)
-                yield from found
+                    # A recording spans consecutive batches: keep the ones this batch reads, close
+                    # the rest before it runs, so only one batch's recordings are ever open.
+                    for scene in opened.keys() - {row.scene for row in batch}:
+                        opened.pop(scene).close()
+                    split_on_failure(batch, roll_out, fail)
+                    for done in found:
+                        restarts += done.restarts
+                    yield from found
+                batches = _batches(restarts, keys, self.batch_size)
         finally:
             for store in opened.values():
                 store.close()
@@ -340,6 +376,7 @@ class SceneInput:
             else None,
             history_frames=self.history_frames,
             perturbations=[self.perturbations[row.perturbation] for row in batch],
+            end_on_offence=self.mining if self._restarts_routes else None,
             timer=timer,
         )
         with timer.stage("judge"):
@@ -354,8 +391,9 @@ class SceneInput:
             return Batch(jobs, results, config.dt, settings)
         with timer.stage("mine"):
             mined = self._mined(batch, episodes, results, config, self.mining)
+        restarts = self._restarts(batch, episodes, results, config)
         if self.mining.label is None:
-            return Batch(jobs, results, config.dt, settings, mined, [])
+            return Batch(jobs, results, config.dt, settings, mined, [], restarts)
         with timer.stage("repair"):
             mined, scenes = repair_labels(
                 mined,
@@ -371,7 +409,42 @@ class SceneInput:
                 self.device,
             )
         shown = {key: value for key, value in results.items() if key not in EGO_HISTORY_RECORD}
-        return Batch(jobs, shown, config.dt, settings, mined, scenes)
+        return Batch(jobs, shown, config.dt, settings, mined, scenes, restarts)
+
+    def _restarts(
+        self,
+        batch: Sequence[EpisodeRow],
+        episodes: Sequence[SceneEpisode],
+        results: Mapping[str, torch.Tensor],
+        config: SimulatorConfig,
+    ) -> list[EpisodeRow]:
+        """The rows the routes of `batch` start again from (none unless routes restart): for each rollout that ended before its route's end, the row `_restart_gap_rows` after the recorded row of the frame served on its last tick or, when its ego had driven further along the recorded route, after the first frame at or past the ego's ground match on that tick, while at least two rows are left before the route's end and, with `goal_on_arrival`, while that row lies `goal_reach_m` or more of recorded route before the goal."""
+        if not self._restarts_routes:
+            return []
+        active = results["active"]
+        last = (active.sum(-1) - 1).clamp(min=0)[:, None]
+        served = results["frame"].to(last.device).gather(1, last)[:, 0]
+        ground = results["ground"].to(last.device).gather(1, last)[:, 0].ceil().long()
+        gap = self._restart_gap_rows()
+        frame = torch.maximum(served, ground)
+        poses = results["route_poses"].to(last.device)
+        goal = (results["frame_counts"].to(last.device) - 1)[:, None]
+        arc = arc_lengths(poses[..., :2])
+        left = (
+            arc.gather(1, goal)[:, 0]
+            - arc.gather(1, torch.minimum(frame[:, None] + gap, goal))[:, 0]
+        )
+        open_route = (left >= config.goal_reach_m) | (not config.goal_on_arrival)
+        restarts = []
+        for row, episode, frame_, open_ in zip(
+            batch, episodes, frame.cpu().tolist(), open_route.cpu().tolist(), strict=True
+        ):
+            if row.end_row is None:
+                raise ValueError(f"{row.token}: a restarting route needs its end row")
+            start = episode.first_row + frame_ + gap
+            if start + 1 < row.end_row and open_:
+                restarts.append(replace(row, start_row=start, restart=row.restart + 1))
+        return restarts
 
     def _row_span(self, row: EpisodeRow, store: StoredScene) -> tuple[int, int]:
         """The recorded rows ``[start, stop)`` a row rolls out, from its first tracked object on."""
@@ -496,13 +569,17 @@ def roll_out_scenes(
     sensor_windows: Sequence[Callable] | None = None,
     history_frames: int,
     perturbations: Sequence[Perturbation] | None = None,
+    end_on_offence: MiningRules | None = None,
     timer: StageTimer = NO_TIMING,
 ) -> dict[str, torch.Tensor]:
     """Run ``episodes`` together and return the simulator's results `(B, K, ...)`.
 
     Each episode runs for at most ``config.max_steps_per_frame`` ticks per recorded frame, with
     ``driver`` planning for the rows that ask. The results include the end state of every row;
-    ``timer`` times the stages.
+    ``timer`` times the stages. With ``end_on_offence``, a row ends on the first tick from
+    ``config.replan_steps`` on that offends under those mining rules (``mining.offending``), the
+    tick mining finds as its first offence, or on which its ego lags its served frame by more than
+    their ``max_lag_m`` or leads it by more than their ``max_lead_m``.
 
     Plans use the episode's decoded rows. When external sensors are requested,
     each reader supplies only the images and sweeps for its served frame.
@@ -526,14 +603,12 @@ def roll_out_scenes(
             ],
             (SAME_LEVEL_M, SAME_LEVEL_GRADE),
         )
+    clearances = Clearances(borders=borders, border_margin_m=NEAR_MISS_M)
     sim = BatchedReplaySimulator(
         replay,
         executor(replay.vehicle),
         config,
-        [
-            Clearances(borders=borders, border_margin_m=NEAR_MISS_M),
-            ServedAgents(),
-        ],
+        [clearances, ServedAgents()],
         None
         if perturbations is None
         else torch.tensor([p.start_lateral_m for p in perturbations], dtype=torch.float64),
@@ -570,10 +645,29 @@ def roll_out_scenes(
             )
             with timer.stage("step"):
                 step = sim.step(plans, turns)
+                if end_on_offence is not None and len(sim.record["active"]) > config.replan_steps:
+                    step = sim.end(_ends(sim, clearances, end_on_offence))
         return sim.results()
     finally:
         for session in sessions:
             driver.close_session(session)
+
+
+def _ends(sim: BatchedReplaySimulator, clearances: Clearances, rules: MiningRules) -> torch.Tensor:
+    """The rows `(B,)` whose last recorded tick offends under `rules` (`mining.offending`) or whose ego lags its served frame by more than `rules.max_lag_m` or leads it by more than `rules.max_lead_m`."""
+    offends = offending(
+        sim.record["active"][-1],
+        clearances.record["clearance_m"][-1],
+        sim.record["speed"][-1],
+        clearances.record["border_m"][-1],
+        rules,
+    ).any(0)
+    if rules.max_lag_m is None and rules.max_lead_m is None:
+        return offends
+    lag = sim.lag_m()
+    behind = math.inf if rules.max_lag_m is None else rules.max_lag_m
+    ahead = math.inf if rules.max_lead_m is None else rules.max_lead_m
+    return offends | (lag > behind) | (-lag > ahead)
 
 
 def _plan(

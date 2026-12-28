@@ -13,7 +13,7 @@ import torch
 from e2e_devkit.common.timestamps import NOMINAL_INTERVAL_S
 from e2e_devkit.common.validation import require_float, require_int
 from e2e_devkit.data.standstill import STANDSTILL_MPS
-from e2e_devkit.geometry.polylines import arc_lengths
+from e2e_devkit.geometry.polylines import arc_lengths, interpolate_at_frames
 from e2e_devkit.geometry.transforms import pose_to_local, pose_to_world, unit_poses
 from e2e_devkit.sim.batched.executors import EgoExecutor, Executed
 from e2e_devkit.sim.batched.frames import (
@@ -168,6 +168,8 @@ class SimulatorConfig:
     max_steps_per_frame: int = MAX_STEPS_PER_FRAME
     """Ticks an episode may run per recorded frame (per tick-length of its recording) before it ends as out of steps."""
     goal_reach_m: float = 5.0
+    goal_on_arrival: bool = False
+    """With frames on the clock, end a route at its goal as soon as the ego arrives there, its ground match within `goal_reach_m` of the recorded route's end, instead of once the goal frame is served (the scene then plays to its end); for whole routes, whose recording often waits at the destination."""
     diverge_m: float | None = None
     diverge_after: int = 30
     deviation_window: int = 150
@@ -185,6 +187,10 @@ class SimulatorConfig:
         require_float(self.dt, "dt", minimum=0.0, inclusive=False)
         if self.frames_on_clock and self.unstick_after > 0:
             raise ValueError("frames on the clock take no unstick")
+        if self.goal_on_arrival and not self.frames_on_clock:
+            raise ValueError(
+                "goal_on_arrival needs frames on the clock; pose-keyed frames end on arrival"
+            )
         require_int(self.replan_steps, "replan_steps", minimum=1)
         require_int(self.max_steps_per_frame, "max_steps_per_frame", minimum=1)
 
@@ -354,6 +360,7 @@ class BatchedReplaySimulator:
         for name, value, kind in EPISODE_STATE:
             setattr(self, name, torch.full((size,), value, dtype=kind or dtype, device=device))
         self.record: dict[str, list[torch.Tensor]] = {}
+        self._match_ground(self.termination == RUNNING)
         self._terminate()
         return self._observe()
 
@@ -397,6 +404,7 @@ class BatchedReplaySimulator:
         if self.config.unstick_after > 0:
             teleport = self._unstick(active)
         self.record.setdefault("teleported", []).append(teleport)
+        self._match_ground(self.termination == RUNNING)
         self._terminate()
         return self._observe()
 
@@ -533,6 +541,20 @@ class BatchedReplaySimulator:
         self.motion = self.motion.index_put((taking,), plans[adopt][..., 4:].to(self.motion.dtype))
         self.has_plan[taking] = True
         self.plan_step[taking] = 0
+
+    def lag_m(self) -> torch.Tensor:
+        """How far `(B,)` each ego's ground match lies behind the frame it is served, in arc length along its recorded route."""
+        arc = self._route_arc(
+            torch.stack(
+                (self.index.to(self.arc.dtype), self.ground_frame + self.ground_along), dim=1
+            )
+        )
+        return arc[:, 0] - arc[:, 1]
+
+    def _route_arc(self, places: torch.Tensor) -> torch.Tensor:
+        """The arc length `(B, H)` along each recorded route at places `(B, H)` in frames."""
+        arc = interpolate_at_frames(self.arc[..., None], places, self.episodes.frame_counts)
+        return arc[..., 0]
 
     def end(self, rows: torch.Tensor) -> SimulatorStep:
         """End the running rows flagged in `rows` `(B,)` before the next tick, for a caller that has measured all it needs of them, and return the current tick without them."""
@@ -684,8 +706,10 @@ class BatchedReplaySimulator:
         return teleport
 
     def _terminate(self) -> None:
-        """End running rows on the step limit and the goal (with frames on the clock, once the goal frame is served).
+        """End running rows on the step limit and the goal.
 
+        With frames on the clock, a row reaches its goal once the goal frame is served or, with
+        `goal_on_arrival`, once the ego's ground match is within reach of its recorded route's end.
         A row that reaches its goal on its last allowed tick ends on the goal. Divergence is judged in
         `_measure_deviation`.
         """
@@ -696,10 +720,19 @@ class BatchedReplaySimulator:
         code = torch.full_like(self.termination, RUNNING)
         reached_goal = distance < config.goal_reach_m
         if config.frames_on_clock:
-            # The recording plays on the clock, so an ego within reach of the goal before the goal
-            # frame is served (a scene that starts there, or an early arrival) would end the
-            # route before the rest of its scene plays.
-            reached_goal = reached_goal & (self.selector.reached >= self.episodes.goal_index)
+            served = self.selector.reached >= self.episodes.goal_index
+            if config.goal_on_arrival:
+                arc = self._route_arc(
+                    torch.stack(
+                        (
+                            self.ground_frame + self.ground_along,
+                            self.episodes.goal_index.to(self.arc.dtype),
+                        ),
+                        dim=1,
+                    )
+                )
+                served = served | (arc[:, 1] - arc[:, 0] < config.goal_reach_m)
+            reached_goal = reached_goal & served
         code = torch.where(self.ticks >= self.episodes.max_steps, MAX_STEPS, code)
         code = torch.where(reached_goal, GOAL, code)
         self.termination = torch.where(running, code, self.termination)
@@ -716,7 +749,6 @@ class BatchedReplaySimulator:
         self.repeat_steps = self.repeat_steps + (active & self.selector.repeated).long()
         self.normal_steps = self.normal_steps + (active & ~self.selector.repeated).long()
         self._measure_deviation(active)
-        self._match_ground(active)
         active = self.termination == RUNNING
         scene = self.episodes.frames.gather(self.rows, index)
         relative = pose_to_local(self.pose, self.episodes.route_poses[self.rows, index])

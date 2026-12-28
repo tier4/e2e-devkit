@@ -284,6 +284,22 @@ def test_frames_on_the_clock_end_at_the_goal_only_once_the_goal_frame_is_served(
     assert int(by_pose.termination[0]) == GOAL
 
 
+@pytest.mark.parametrize(("frames", "reach"), [(40, SimulatorConfig.goal_reach_m), (41, 0.5)])
+def test_goal_on_arrival_ends_an_early_arrival_at_the_goal(frames, reach) -> None:
+    """An ego driving twice the recorded speed reaches its goal before the goal frame is served: with `goal_on_arrival` the route ends there as `goal`, without it the ego drives past and does not; with a radius one tick of driving covers, on the tick it reaches the goal."""
+    route = sim_route(frames, 0)
+    episodes = _on_clock(sim_episodes(_store(route), route, frames))
+    config = SimulatorConfig(frames_on_clock=True, goal_reach_m=reach)
+    arriving = BatchedReplaySimulator(
+        episodes, PlacedTrackingExecutor(), replace(config, goal_on_arrival=True)
+    )
+    assert len(_run(arriving, speed=10.0)) < 39
+    assert int(arriving.termination[0]) == GOAL
+    waiting = BatchedReplaySimulator(episodes, PlacedTrackingExecutor(), config)
+    _run(waiting, speed=10.0)
+    assert int(waiting.termination[0]) != GOAL
+
+
 def test_frames_on_the_clock_keep_the_recording_cadence() -> None:
     """A recording 0.5 s per frame under a 0.1 s tick serves each frame for five ticks, which are not repeats."""
     route = np.zeros((4, 3))

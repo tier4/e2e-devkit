@@ -517,3 +517,74 @@ def test_label_settings_are_checked_before_any_rollout(tmp_path) -> None:
     ):
         with pytest.raises(ValueError, match=message):
             build_job(config | {"mining": {"label": label}}, "cpu")
+
+
+def _whole_route(tmp_path, driver, mining, ranges=((10, 100),)):
+    """The pieces `(start row, ticks, offence tick)` of a drifting driver over the routes `ranges` `(start row, rows)` of the fixture recording (0.5 m a row), by default one from row 10 to 110, restarting under `mining`."""
+    pytest.importorskip("tdigest", reason="install e2e-devkit[closed-loop]")
+    from e2e_devkit.data.t4.datalists import RangeDataList
+    from e2e_devkit.data.t4.references import RangeRef
+    from e2e_devkit.evaluation.closed_loop.job import build_job, merge_ranks, run_rank
+    from tests.fixtures.closed_loop import closed_loop_listing
+
+    listing = closed_loop_listing(tmp_path, 1)
+    path = tmp_path / "routes.json"
+    RangeDataList(
+        listing.dataset, [RangeRef(listing.scene_dirs[0], start, rows) for start, rows in ranges]
+    ).write(path)
+    config = {
+        "input": {"data_list": str(path)},
+        "driver": {"factory": "tests.fixtures.closed_loop:drifting_driver", "kwargs": driver},
+        "simulator": {"perception_mode": "replayer", "goal_reach_m": 0.5},
+        "pass_conditions": {"default": {"goal_reach": False}},
+        "mining": mining,
+    }
+    source, rules = build_job(config, "cpu")
+    run_rank(source, rules, tmp_path / "out", 0, 1)
+    merge_ranks([tmp_path / "out"], tmp_path / "out")
+    read = [
+        sorted(
+            (json.loads(line) for line in (tmp_path / f"out/{name}.jsonl").open()),
+            key=lambda record: record["start_row"],
+        )
+        for name in ("segments", "mined")
+    ]
+    return [
+        (piece["start_row"], piece["n_steps_run"], record.get("offence_tick"))
+        for piece, record in zip(*read, strict=True)
+    ]
+
+
+def test_a_whole_route_starts_again_after_an_offence_and_when_its_ego_leaves_the_recording(
+    tmp_path,
+) -> None:
+    """With a 0.5 s (5-row) gap: a drifting driver hits the standing car and its route starts again 5 rows after the frame of the offence; a driver at 2 m/s falls 3 m behind the 5 m/s recording and starts again 5 rows after the last frame served; one at 8 m/s gets 3 m ahead and starts again 5 rows after the row its ego reached; without `max_lead_m` that driver runs the route in one piece."""
+    gap = {"restart_gap_s": 0.5}
+    hit = _whole_route(tmp_path / "hit", {"lateral_mps": 0.6}, gap)
+    assert hit[0][2] is not None and hit[1][0] == 10 + hit[0][2] + 5
+
+    slow = _whole_route(
+        tmp_path / "slow", {"lateral_mps": 0.0, "forward_mps": 2.0}, gap | {"max_lag_m": 3.0}
+    )
+    assert len(slow) > 3
+    for (start, ticks, _), (after, _, _) in zip(slow, slow[1:], strict=False):
+        assert after == start + ticks - 1 + 5
+
+    fast = {"lateral_mps": 0.0, "forward_mps": 8.0}
+    ahead = _whole_route(tmp_path / "ahead", fast, gap | {"max_lead_m": 3.0})
+    assert len(ahead) > 3
+    for (start, ticks, _), (after, _, _) in zip(ahead, ahead[1:], strict=False):
+        assert after > start + ticks - 1 + 5
+    assert len(_whole_route(tmp_path / "free", fast, gap)) == 1
+
+
+def test_a_route_that_starts_again_on_another_route_s_first_row_keeps_its_own_identity(
+    tmp_path,
+) -> None:
+    slow = {"lateral_mps": 0.0, "forward_mps": 2.0}
+    mining = {"restart_gap_s": 0.5, "max_lag_m": 3.0}
+    pieces = _whole_route(tmp_path, slow, mining, ranges=((10, 40), (25, 40)))
+    starts = [start for start, _, _ in pieces]
+    assert starts.count(25) == 2
+    routes = [json.loads(line)["route"] for line in (tmp_path / "out/segments.jsonl").open()]
+    assert len(set(routes)) == len(routes)

@@ -49,11 +49,12 @@ def build_data_list(
 class EpisodeRow:
     """One data-list row to roll out under one perturbation.
 
-    ``scene`` is its recording, ``start_row`` the Scene row it starts at, ``frame`` that row's LiDAR
-    frame and ``end_row`` the exclusive stop row (None for an anchor row). ``digest`` is the
-    recording's content digest, which the window id contains. ``perturbation`` is the index of the
-    perturbation, and ``suffix`` names the row's route. ``perception_mode`` is the one its
-    data-list entry names; None takes the job's.
+    ``scene`` is its recording, ``start_row`` the Scene row it starts at, ``frame`` the LiDAR frame of
+    its data-list row's start and ``end_row`` the exclusive stop row (None for an anchor row).
+    ``digest`` is the recording's content digest, which the window id contains. ``perturbation`` is
+    the index of the perturbation, and ``suffix`` names the row's route. ``perception_mode`` is the
+    one its data-list entry names; None takes the job's. ``restart`` counts how many times its route
+    has started again, named in the route from the first.
     """
 
     scene: str
@@ -64,10 +65,12 @@ class EpisodeRow:
     perturbation: int = 0
     suffix: str = ""
     perception_mode: str | None = None
+    restart: int = 0
 
     @property
     def token(self) -> str:
-        return f"{window_id(self.scene, self.frame, self.digest)}{self.suffix}"
+        piece = f"~r{self.restart}" if self.restart else ""
+        return f"{window_id(self.scene, self.frame, self.digest)}{self.suffix}{piece}"
 
 
 def episode_rows(

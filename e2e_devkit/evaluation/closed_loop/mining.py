@@ -79,6 +79,14 @@ class MiningRules:
     With ``label``, every credited frame also gets a repaired label under those rules and the kept
     ones become training Scenes. Without it, mining records the offences and their credited frames
     only.
+
+    With ``restart_gap_s``, a rollout ends on its first offence, and a rollout that ends before its
+    route's end starts again from the recording ``restart_gap_s`` after the frame it ended on, or
+    after the frame its ego had reached when that is further along, to the same end, until none is
+    left (whole-route mining, every piece a mined record of its own). With ``max_lag_m`` as well, a
+    rollout also ends, without an offence, when its ego falls more than ``max_lag_m`` of recorded
+    route behind the frame it is served; with ``max_lead_m``, when its ego gets more than
+    ``max_lead_m`` of recorded route ahead of it, where the recorded scene no longer surrounds it.
     """
 
     border_margin_m: float = 0.0
@@ -86,6 +94,9 @@ class MiningRules:
     credit_gap_ticks: int = 15
     credit_width_ticks: int = 15
     label: LabelRules | None = None
+    restart_gap_s: float | None = None
+    max_lag_m: float | None = None
+    max_lead_m: float | None = None
 
     @classmethod
     def read(cls, config: Mapping[str, Any]) -> MiningRules:
@@ -99,6 +110,9 @@ class MiningRules:
                 f"mining border_margin_m {border_margin_m} is outside 0 to {NEAR_MISS_M} m, the margin"
                 " within which the rollout measures the road-border distance"
             )
+        for key in ("max_lag_m", "max_lead_m"):
+            if config.get(key) is not None and config.get("restart_gap_s") is None:
+                raise ValueError(f"mining.{key} ends whole-route rollouts and needs restart_gap_s")
         return cls(
             border_margin_m=border_margin_m,
             moving_mps=float(config.get("moving_mps", cls.moving_mps)),
@@ -111,7 +125,32 @@ class MiningRules:
                 minimum=1,
             ),
             label=LabelRules.read(config["label"]) if "label" in config else None,
+            restart_gap_s=None
+            if config.get("restart_gap_s") is None
+            else require_float(config["restart_gap_s"], "mining.restart_gap_s", minimum=0.0),
+            max_lag_m=None
+            if config.get("max_lag_m") is None
+            else require_float(config["max_lag_m"], "mining.max_lag_m", minimum=0.0),
+            max_lead_m=None
+            if config.get("max_lead_m") is None
+            else require_float(config["max_lead_m"], "mining.max_lead_m", minimum=0.0),
         )
+
+
+def offending(
+    active: torch.Tensor,
+    clearance_m: torch.Tensor,
+    speed: torch.Tensor,
+    border_m: torch.Tensor,
+    rules: MiningRules,
+) -> torch.Tensor:
+    """Whether each `active` ego offends under `rules`, per kind of `OFFENCES` `(2, ...)`: a collision, any overlap (`clearance_m` below zero) at a `speed` above `rules.moving_mps`, and a road-border offence, a `border_m` of at most `rules.border_margin_m`."""
+    return torch.stack(
+        [
+            active & (clearance_m < 0) & (speed > rules.moving_mps),
+            active & (border_m <= rules.border_margin_m),
+        ]
+    )
 
 
 def first_offences(
@@ -124,12 +163,7 @@ def first_offences(
     tick, under ``rules``.
     """
     active = results["active"]
-    flags = torch.stack(
-        [
-            active & (results["clearance_m"] < 0) & (results["speed"] > rules.moving_mps),
-            active & (results["border_m"] <= rules.border_margin_m),
-        ]
-    )
+    flags = offending(active, results["clearance_m"], results["speed"], results["border_m"], rules)
     ticks = torch.arange(active.shape[1], device=active.device)
     first = torch.where(flags & (ticks >= from_tick), ticks, active.shape[1]).amin(-1)
     tick, kind = first.amin(0), (first[1] < first[0]).long()

@@ -172,6 +172,10 @@ the observation can use it only at its recorded ego pose.
   (default 1, a plan every tick), `simulator.goal_reach_m` the goal radius and `simulator.episode_s`
   the seconds of recording a row covers. `simulator.max_steps_per_frame` bounds the ticks per
   recorded frame (default: the perception mode's); 1 under `replayer` ends a row with its recording.
+  `simulator.goal_on_arrival` (`replayer` only, default false) ends a row at its goal as soon as the
+  ego arrives, its ground match within `goal_reach_m` of the recorded route's end, instead of once
+  the last frame is served; for whole routes, whose recording often waits at the destination. A
+  restarting route does not start again from a row within `goal_reach_m` of its end: it has arrived.
 - `executor` is `{name: placed | pure_pursuit | autoware_control, params}`
   (default `placed`; `autoware_control` takes `params_dir`, [below](#ego-executors)). The engine passes the tick length and each row's vehicle (the
   Scene's `EgoShape` values); `pure_pursuit` is a bicycle model at the rear axle and converts from base_link with
@@ -200,8 +204,9 @@ the observation can use it only at its recorded ego pose.
   without `pass_conditions` uses the packaged table,
   [`pass_conditions.yaml`](../e2e_devkit/evaluation/closed_loop/pass_conditions.yaml); a config's own
   `pass_conditions` replaces it whole.
-- `mining` is `{border_margin_m, moving_mps, credit_gap_ticks, credit_width_ticks, label}`; a key left
-  out keeps its default (0 m, 1.0 m/s, 15, 15, and the label defaults below). With it the job mines:
+- `mining` is `{border_margin_m, moving_mps, credit_gap_ticks, credit_width_ticks, label,
+  restart_gap_s, max_lag_m, max_lead_m}`; a key left out keeps its default (0 m, 1.0 m/s, 15, 15,
+  the label defaults below, no restart and no lag or lead limit). With it the job mines:
   it finds each route's first offence, credits the frames before it, repairs the label of every
   credited frame and writes the frames whose repaired label is safe as training Scenes
   (`mined_scenes/`, below). It writes `mined.jsonl`, one record per route: its first offence (a
@@ -289,6 +294,27 @@ the observation can use it only at its recorded ego pose.
   **What MpD counts is a decision.** Only the first offence of each route counts, with the distance
   driven up to it; there is no stall offence; contacts are counted both at fault and whoever's fault.
   The offence rules are `moving_mps` and `border_margin_m` above; the counting is `mining.mpd`.
+
+  **Whole routes.** With `restart_gap_s` (seconds on the frame grid, from a range data list) a
+  rollout ends on its first offence instead of running on, and a rollout that ends before its
+  route's end (on an offence, or diverged) starts again from the recording `restart_gap_s` after the
+  frame it ended on, or after the first frame at or past its ego's ground match when the ego had
+  driven further along the recorded route, so no stretch of route is driven twice, to the same end,
+  as a row of its own (its `route` is its route's, with `~r<n>` for its `n`-th start again; its
+  `start_row` is its new start).
+  The restarted rows run in rounds after the rows before them, until every route reaches its end;
+  each is a record of `mined.jsonl` and a segment row, so `mining.mpd` counts every offence of a
+  whole route with the km between them. A restart into a recorded state that already offends is a
+  `start_not_clean` record and counts neither km nor offence. Each rank record lists its restarted
+  rows (`restarts`), and `run.json`'s `num_restarted` counts them; `num_completed` counts every row.
+  With `max_lag_m` (it needs `restart_gap_s`) a rollout also ends, without an offence, on the first
+  tick its ego's ground match lies more than `max_lag_m` of recorded route behind the frame it is
+  served: on the clock (the replayer) an ego that falls behind, for example in traffic that drives
+  itself, is served the signals, route and agents of a recording that has left it. With `max_lead_m`
+  (it needs `restart_gap_s` too) a rollout also ends, without an offence, on the first tick its
+  ego's ground match lies more than `max_lead_m` of recorded route ahead of the frame it is served:
+  an ego that drives on while the recording waits leaves the recorded scene, its map and agents
+  behind. Either way its route starts again from the recording like after an offence.
 - `--launch-ranks N` runs N ranks, rank r on the r-th entry of `CUDA_VISIBLE_DEVICES` alone (a GPU
   listed k times runs k ranks), each writing under `<output-dir>/rank-<r>`, and merges them into
   `<output-dir>/merged`; rank logs and status are under `<output-dir>/orchestration`. A launcher gives each rank
@@ -407,7 +433,8 @@ backs the simulation:
   where the ego is. A route that passes the same place twice belongs to the `reproducer`.
 - **The scene plays to its end.** A route ends at its goal (within 5 m of the last recorded pose)
   only once the clock has served the last frame, so a scene that starts within reach of its goal,
-  or an ego that arrives early, still plays out.
+  or an ego that arrives early, still plays out. With `simulator.goal_on_arrival` it ends as soon as
+  the ego has driven the recorded route to within reach of its end.
 - **The step limit follows the recorded time.** It is three times the recording's duration from
   its frame times (the last frame's time plus one frame interval), so a recording with a gap gets
   the ticks of the time it spans.

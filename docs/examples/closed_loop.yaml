@@ -21,6 +21,9 @@ simulator:
   perception_mode: reproducer   # or replayer; omit when the range list names each span's mode
   replan_steps: 1               # A plan every tick.
   goal_reach_m: 5.0
+  # Replayer only: true ends a row as soon as the ego arrives at its goal, instead of once the last
+  # frame is served (for whole routes, whose recording often waits at the destination).
+  goal_on_arrival: false
   # Seconds per episode for an anchor list. Omit for a range list, whose spans set the duration.
   episode_s: 20
   # Ticks per recorded frame at most (the perception mode's default when omitted); 1 under replayer
@@ -39,7 +42,11 @@ pass_conditions:
 # credited with it, summary.json the pseudo MpD, and mined_scenes/ a training Scene for every credited
 # frame whose repaired label (the ego future joining the simulated ego back onto the recording with
 # data.augmentation.frenet_join.FrenetJoin) keeps label.agent_clearance_m from the recorded agents and
-# border_margin_m from the road border. Leave the block out for a job that does not mine.
+# border_margin_m from the road border. Leave the block out for a job that does not mine. With
+# restart_gap_s (whole routes from a range data list), a rollout ends on its first offence and its
+# route starts again from the recording that long after it, or after where its ego had reached when
+# that is further; with max_lag_m or max_lead_m as well, it also ends when the ego falls that far
+# along the recorded route behind, or gets that far ahead of, the frame it is served.
 mining:
   border_margin_m: 0.0
   moving_mps: 1.0
