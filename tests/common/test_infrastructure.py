@@ -61,10 +61,10 @@ def _threads_and_start_method() -> tuple[int, str]:
     return torch.get_num_threads(), multiprocessing.get_start_method()
 
 
-def test_an_unpinned_external_launcher_gets_its_equal_share_of_the_cpus(monkeypatch):
+def test_an_unpinned_external_launcher_gets_its_share_of_the_cpus_rounded_up(monkeypatch):
     monkeypatch.setattr("os.sched_getaffinity", lambda pid: set(range(10)))
     monkeypatch.setenv("LOCAL_WORLD_SIZE", "4")
-    assert usable_cpus() == 2
+    assert usable_cpus() == 3
     monkeypatch.setenv("LOCAL_WORLD_SIZE", "16")
     assert usable_cpus() == 1
 

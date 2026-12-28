@@ -8,6 +8,7 @@ and, for a GPU rank, `CUDA_VISIBLE_DEVICES`. `RankInfo.from_environment` reads t
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -236,7 +237,7 @@ class LocalDistributedLauncher:
     def rank_cpus(self, rank: int) -> set[int]:
         """The CPUs `rank` runs on: its `cpu_share`, and those of the ranks sharing its device.
 
-        A rank runs no more threads than its share has CPUs (`usable_cpus()`), but they may run on
+        A rank sizes its thread pools to its share (`usable_cpus()`, rounded up), but they may run on
         any CPU of the pool, so a rank that waits for the device leaves its CPUs to the others.
         """
         sharing = self._ranks_sharing_device(rank)
@@ -255,7 +256,7 @@ class LocalDistributedLauncher:
             environment["CUDA_VISIBLE_DEVICES"] = self.devices[rank]
         # Torch counts its threads from the affinity, which is all the ranks' CPUs.
         if sharing > 1 and "OMP_NUM_THREADS" not in os.environ:
-            environment["OMP_NUM_THREADS"] = str(max(1, len(cpus) // sharing))
+            environment["OMP_NUM_THREADS"] = str(math.ceil(len(cpus) / sharing))
         return environment
 
     def _run_rank(self, rank: int, command: Sequence[str]) -> RankLaunch:
