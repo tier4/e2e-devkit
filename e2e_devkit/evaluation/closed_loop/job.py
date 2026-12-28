@@ -12,6 +12,7 @@ import logging
 import shutil
 import time
 from collections.abc import Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,10 @@ from e2e_devkit.sim.batched.simulator import (
 from .rollout import ClosedLoopInput, Perturbation, SceneInput
 
 logger = logging.getLogger(__name__)
+
+
+COPY_THREADS = 16
+"""Traces copied at once: on a network drive a copy mostly waits for the server."""
 
 
 INPUT_KEYS = frozenset({"data_list", "center_stride", "max_rows", "batch_size"})
@@ -383,8 +388,20 @@ def _publish_traces(sources: Sequence[Path], output_dir: Path) -> None:
     staging = output_dir / ".rollouts.staging"
     _remove_tree(staging)
     staging.mkdir()
-    for source in sources:
-        shutil.copytree(source, staging, dirs_exist_ok=True)
+    with ThreadPoolExecutor(COPY_THREADS, thread_name_prefix="copy-traces") as pool:
+        copies: list[Future] = []
+
+        def copy(source: str, target: str) -> None:
+            copies.append(pool.submit(shutil.copy2, source, target))
+
+        try:
+            for source in sources:
+                shutil.copytree(source, staging, copy_function=copy, dirs_exist_ok=True)
+            for copied in copies:
+                copied.result()
+        except BaseException:
+            pool.shutdown(cancel_futures=True)
+            raise
     _remove_tree(output_dir / "rollouts")
     staging.rename(output_dir / "rollouts")
 

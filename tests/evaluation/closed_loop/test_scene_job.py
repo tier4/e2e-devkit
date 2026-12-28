@@ -1276,11 +1276,17 @@ def test_a_rerun_drops_the_traces_of_earlier_runs(tmp_path):
     with pytest.raises(ValueError, match="only a lone rank merges in place"):
         merge_ranks([rank, merged], merged)
     # A merge that fails validation leaves the published traces as they were.
-    (rank / "segments_0.jsonl").unlink()
+    segments.unlink()
     with pytest.raises(FileNotFoundError):
         merge_ranks([rank], merged)
     assert sorted(merged.glob("rollouts/**/*.rollout.jsonl")) == published
     assert not (merged / ".rollouts.staging").exists()
+    # So does one that cannot copy a trace.
+    segments.write_text(good)
+    (rank / "rollouts/driver/unreadable.rollout.jsonl").symlink_to(tmp_path / "missing")
+    with pytest.raises(FileNotFoundError, match="unreadable"):
+        merge_ranks([rank], merged)
+    assert sorted(merged.glob("rollouts/**/*.rollout.jsonl")) == published
 
 
 def test_a_non_finite_plan_is_a_failure_not_a_goal(tmp_path, monkeypatch):
