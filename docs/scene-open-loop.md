@@ -285,8 +285,8 @@ dirty flag, with a fingerprint of all of it. Two reports with the same
 fingerprint were scored by the same code under the same configuration. Merge refuses ranks of
 another configuration or another devkit: every rank record carries the run fingerprint, which
 covers the evaluators' settings, and names the devkit that wrote it
-(`common.launch.read_rank_records`). The error names the settings in which a rank's `config.json`
-differs from the configuration of the merge.
+(`common.launch.read_rank_records`). For a rank of another configuration, the error names the
+settings in which its `config.json` differs from that of the merge.
 
 `results.case_records(rank_directory)` reads them and refuses records of another format version;
 merge requires each rank's case records to cover exactly its summary's `case_ids`.
