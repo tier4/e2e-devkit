@@ -600,6 +600,28 @@ def test_evaluate_batch_matches_independent_evaluate_calls(geometry_scene, name,
     assert len(set(expected)) > 1
 
 
+@pytest.mark.parametrize("name", ["departure", "yield_progress", "lane_follow", "stop_line"])
+def test_a_plan_is_read_up_to_its_own_span_beside_a_longer_one(geometry_scene, name):
+    """NaN from 2.1 s on does not count in a case of 2 s, alone or beside one of 4 s; at 2 s it does."""
+    from e2e_devkit.evaluation.evaluators.builders import build_evaluators
+
+    broken = prediction(1.0)
+    broken.poses[0][20:] = np.nan
+    inputs = [
+        EvaluatorInput(planning_scene=geometry_scene[0], planner_output=output, span_s=span)
+        for output, span in ((broken, 2.0), (prediction(2.0), 4.0))
+    ]
+    evaluator = build_evaluators({name: {"type": name}})[name]
+    expected = [json.dumps(encode(evaluator.evaluate(item)), sort_keys=True) for item in inputs]
+    actual = [
+        json.dumps(encode(result), sort_keys=True) for result in evaluator.evaluate_batch(inputs)
+    ]
+    assert actual == expected
+    broken.poses[0][19] = np.nan
+    with pytest.raises(ValueError, match="nonfinite poses"):
+        evaluator.evaluate_batch(inputs)
+
+
 def test_a_behavior_evaluator_scores_on_the_gpu_only_where_there_is_one(monkeypatch):
     """Without CUDA a behavior evaluator's default device is the CPU, and one configured for the GPU is refused when built."""
     from e2e_devkit.evaluation.evaluators.builders import build_evaluators

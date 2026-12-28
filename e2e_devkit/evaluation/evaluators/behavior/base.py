@@ -416,9 +416,9 @@ class BehaviorEvaluator(Evaluator):
     ) -> torch.Tensor:
         """The poses `(N, T, 3)` of planner outputs, resampled on `device` to the longest of the cases' grids `case_steps`.
 
-        Resampling is `resample_poses`: the heading is unwrapped from the ego origin and a
-        prediction is held at its end past it. The outputs of each source grid are resampled
-        together, in input order. Each output must cover its own case's grid and be finite.
+        Resampling is `resample_poses`: the heading is unwrapped from the ego origin. The outputs of
+        each source grid are resampled together, in input order. Each output is read up to the end
+        of its own case's grid, which it must cover with finite poses, and held past it.
         """
         if any(
             plan_horizon_ns(output) < steps * step_ns
@@ -434,11 +434,15 @@ class BehaviorEvaluator(Evaluator):
         for index, output in enumerate(outputs):
             rows.setdefault((int(output.poses.shape[1]), int(output.interval_ns)), []).append(index)
         resampled = torch.empty(len(outputs), count, 3, dtype=torch.float64, device=device)
-        for (_, interval_ns), indices in rows.items():
+        for (length, interval_ns), indices in rows.items():
             poses = torch.stack(
                 [float64(to_numpy(outputs[i].poses[0], detach=True)) for i in indices]
             ).to(device)
-            resampled[indices] = resample_poses(poses, interval_ns, count, step_ns)
+            last = [-(-case_steps[i] * step_ns // interval_ns) - 1 for i in indices]
+            read = torch.arange(length).minimum(torch.tensor(last)[:, None]).to(device)
+            resampled[indices] = resample_poses(
+                poses.take_along_dim(read[..., None], 1), interval_ns, count, step_ns
+            )
         if not bool(torch.isfinite(resampled).all()):
             raise ValueError("prediction contains nonfinite poses")
         return resampled
