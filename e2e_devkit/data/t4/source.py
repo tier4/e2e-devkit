@@ -207,7 +207,7 @@ class SceneSource:
             if not isinstance(sensors, SensorRequest):
                 raise ValueError(f"sensors must be a SensorRequest, not {sensors!r}")
             self.sensors = sensors
-            if not isinstance(scene_tags, Sequence):
+            if isinstance(scene_tags, str) or not isinstance(scene_tags, Sequence):  # type: ignore[unreachable]
                 raise ValueError(
                     f"scene_tags must be a sequence of TagSets, not {type(scene_tags).__name__}"
                 )

@@ -176,12 +176,14 @@ def published_mode(base: int = 0o664) -> int:
     # thread creates is open to everyone.
     try:
         status = Path("/proc/self/status").read_bytes()
-        mask = int(status.split(b"\nUmask:")[1].split()[0], 8)
-    except (OSError, IndexError) as error:
+    except OSError as error:
         raise DevkitError(
             f"cannot read the umask from Linux's /proc/self/status: {error!r}"
         ) from error
-    return base & ~mask
+    _, found, rest = status.partition(b"\nUmask:")
+    if not found:
+        raise DevkitError("/proc/self/status has no Umask line, which Linux writes since 4.7")
+    return base & ~int(rest.split()[0], 8)
 
 
 @contextmanager

@@ -325,10 +325,10 @@ def test_published_mode_reads_the_umask_without_changing_it(monkeypatch, mask) -
         os.umask(previous)
 
 
-def test_published_mode_refuses_a_system_without_proc(monkeypatch) -> None:
-    """Without /proc the publish ends in one line, not a traceback."""
+def test_published_mode_refuses_a_linux_without_the_umask_line(monkeypatch) -> None:
+    """Linux before 4.7 has the file but not the line."""
     monkeypatch.setattr(Path, "read_bytes", lambda _: b"Name:\tpython\n")
-    with pytest.raises(DevkitError, match="/proc/self/status"):
+    with pytest.raises(DevkitError, match="/proc/self/status has no Umask line"):
         published_mode()
 
 

@@ -199,6 +199,7 @@ def test_a_mistake_in_an_open_loop_list_is_refused_naming_the_list(
         ({}, {"history": 0}, "history must be at least 1"),
         ({}, {"validate": "yes"}, "validate must be a boolean"),
         ({}, {"sensors": "lidar"}, "sensors must be a SensorRequest, not 'lidar'"),
+        ({}, {"scene_tags": "tags/v1"}, "scene_tags must be a sequence of TagSets, not str"),
         ({}, {"scene_tags": ["tags/v1"]}, "scene_tags must be a sequence of TagSets, not of str"),
         ({}, {"scene_tags": 3}, "scene_tags must be a sequence of TagSets, not int"),
     ],
