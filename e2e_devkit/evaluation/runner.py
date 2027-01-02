@@ -515,7 +515,14 @@ class EvaluationRunner:
         yield from flush()
 
     def evaluate(
-        self, cases: Iterable[EvaluationCase], *, tag_groups: Sequence[str] = ()
+        self,
+        cases: Iterable[EvaluationCase],
+        *,
+        tag_groups: Sequence[str] = (),
+        on_result: Callable[[EvaluationResult], None] | None = None,
     ) -> EvaluationReport:
-        """Build the default portable report from a single score stream."""
-        return evaluation_report(self, cases, tag_groups=tag_groups)
+        """Build the default portable report from a single score stream.
+
+        ``on_result`` sees each result with its diagnostics, before the report releases them.
+        """
+        return evaluation_report(self, cases, tag_groups=tag_groups, on_result=on_result)

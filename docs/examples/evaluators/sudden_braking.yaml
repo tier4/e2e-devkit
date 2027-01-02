@@ -1,0 +1,5 @@
+evaluators:
+  sudden_braking:
+    type: sudden_braking
+    threshold_mps2: 2.5
+    window_s: 0.5

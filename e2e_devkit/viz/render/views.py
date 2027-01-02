@@ -9,7 +9,7 @@ evaluation case images.
 from __future__ import annotations
 
 import textwrap
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 
 import numpy as np
@@ -163,6 +163,7 @@ def bev_image(
     lidar: bool = False,
     size: int | None = None,
     north_up: bool = False,
+    outlines: Sequence[np.ndarray] = (),
 ) -> Image8:
     """The bird's-eye view of a window, as an RGB array.
 
@@ -170,7 +171,8 @@ def bev_image(
     path, the recorded future, the goal and the `plans`, over `view_half_m` around the ego.
     `plans` maps a model's label to its ego-frame plan, None for a model that skipped this window.
     The ego faces right, or with `north_up` the view is in the map's axes with north up. `lidar`
-    adds the current sweep.
+    adds the current sweep. `outlines` are rings `(K, 2)` in the recording's axes drawn in red, to
+    mark what a picture is about.
 
     One plan is drawn as the ego's plan; several are drawn as lines in `style.SERIES` colours
     under a legend.
@@ -192,6 +194,12 @@ def bev_image(
     points = _lidar_points(scene, view_half_m, payload.ego) if lidar else None
     if points is not None:
         layers += (LidarLayer(points),)
+    for ring in outlines:
+        closed = np.concatenate([ring, ring[:1]])
+        local = anchor_poses(
+            np.column_stack([closed, np.zeros(len(closed))]), view_pose(scene, north_up)
+        )
+        layers += (PathLayer(local[:, :2], style.NEIGHBOR_LINE, 3.5, z=60),)
     if len(poses) > 1:
         entries = [("Recorded future", style.RECORDED_EGO)]
         for index, (label, plan) in enumerate(poses.items()):

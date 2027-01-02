@@ -3,9 +3,16 @@
 import numpy as np
 import pytest
 from lanelet2.core import AttributeMap, Lanelet, LaneletMap, LineString3d, Point3d
+from t4scene.data.map import MapData
 
 from e2e_devkit.maps.lane_index import EvaluationMapGeometry
-from e2e_devkit.maps.lanes import LINE_TYPES, lane_bound_types, lane_geometry, resample
+from e2e_devkit.maps.lanes import (
+    LINE_TYPES,
+    lane_bound_types,
+    lane_geometry,
+    lane_speed_limits,
+    resample,
+)
 
 
 def _loop_resample(waypoints, num_points):
@@ -141,6 +148,33 @@ def test_route_lane_window_matches_full_map_without_sampling_unrequested_lanes(m
     np.testing.assert_array_equal(bounds, full_bounds[np.isin(full_ids, [7, 9])], strict=True)
     assert calls == 4
     assert "lanes" not in vars(subset)
+
+
+def test_lane_speed_limits_come_from_the_speed_limit_tag_in_km_per_h():
+    native = LaneletMap()
+    ids = iter(range(1, 100))
+    lanes = []
+    for y, limit in ((0.0, "40"), (3.5, None), (7.0, "60.0")):
+        bounds = [
+            LineString3d(
+                next(ids), [Point3d(next(ids), 0, side, 0), Point3d(next(ids), 10, side, 0)]
+            )
+            for side in (y + 3.5, y)
+        ]
+        lane = Lanelet(next(ids), *bounds)
+        lane.attributes["subtype"] = "road"
+        if limit is not None:
+            lane.attributes["speed_limit"] = limit
+        native.add(lane)
+        lanes.append(lane.id)
+    data = MapData(
+        lanelet_map=native, global_origin_3d=np.eye(4), scope="full", has_elevation=False
+    )
+    found, limits = lane_speed_limits(data)
+    assert found.tolist() == sorted(lanes)
+    assert dict(zip(found.tolist(), limits.tolist(), strict=True)) == pytest.approx(
+        {lanes[0]: 40 / 3.6, lanes[1]: np.nan, lanes[2]: 60 / 3.6}, nan_ok=True
+    )
 
 
 def test_lane_window_samples_only_the_lanes_the_spatial_index_finds(monkeypatch):

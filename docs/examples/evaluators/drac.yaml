@@ -1,0 +1,8 @@
+evaluators:
+  drac:
+    type: drac
+    horizon_s: 3.0
+    low_mps2: 3.35
+    high_mps2: 6.0
+    standstill_mps: 0.5
+    device: auto
