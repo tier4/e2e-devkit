@@ -1,0 +1,66 @@
+"""The debug picture and series of a scored drive."""
+
+import json
+
+import numpy as np
+from t4scene.taxonomy import PerceptionLabelV1
+
+from e2e_devkit.cli import main
+from e2e_devkit.evaluation.base.episode_evaluator import EpisodeEvaluatorInput
+from e2e_devkit.evaluation.debug_images import write_debug_images, write_debug_video
+from e2e_devkit.evaluation.evaluators.driving_quality.speed_limit import SpeedLimitEvaluator
+from e2e_devkit.evaluation.evaluators.driving_quality.time_to_collision import (
+    TimeToCollisionEvaluator,
+)
+from e2e_devkit.evaluation.recording import EvaluationCase, EvaluationRunWriter
+from tests.evaluation.evaluators.driving_quality.test_speed_limit import driving, posted_road
+from tests.fixtures.margin import RIGHT, road_user
+from tests.fixtures.margin import scene as ttc_scene
+
+
+def test_writes_a_picture_and_its_series(tmp_path):
+    scene = driving(12.5, RIGHT, posted_road()[0])
+    evaluator = SpeedLimitEvaluator()
+    result = evaluator.evaluate_episode(EpisodeEvaluatorInput(executed_scene=scene))
+    case = EvaluationCase(case_id="drive", executed_scene=scene, reference_scene=scene)
+
+    assert write_debug_images(tmp_path, case, "speed_limit", evaluator, result)
+    assert (tmp_path / "drive" / "speed_limit.png").stat().st_size > 0
+    series = json.loads((tmp_path / "drive" / "speed_limit.json").read_text())
+    assert series["metrics"] == result.metrics
+
+
+def test_other_evaluators_draw_nothing(tmp_path):
+    case = EvaluationCase(case_id="drive")
+    assert not write_debug_images(tmp_path, case, "other", object(), None)
+
+
+def test_evaluate_command_writes_the_pictures(tmp_path):
+    writer = EvaluationRunWriter(tmp_path / "run")
+    scene = driving(12.5, RIGHT, posted_road()[0])
+    writer.append(EvaluationCase(case_id="drive", executed_scene=scene, reference_scene=scene))
+    run = writer.finish()
+    config = tmp_path / "speed_limit.yaml"
+    config.write_text("evaluators:\n  speed_limit:\n    type: speed_limit\n")
+    output = tmp_path / "scores"
+
+    argv = ["evaluate", "--run", str(run), "--config", str(config), "--output-dir", str(output)]
+    assert main([*argv, "--debug-images", "--debug-videos"]) == 0
+    assert (output / "debug" / "drive" / "speed_limit.png").is_file()
+    assert (output / "debug" / "drive" / "speed_limit.mp4").stat().st_size > 0
+
+
+def test_writes_the_time_to_collision_graph_and_marked_video(tmp_path):
+    poses = np.column_stack([np.arange(22.0), np.full(22, RIGHT), np.zeros(22)])
+    car = road_user("car", PerceptionLabelV1.CAR, 25.3, RIGHT, ticks=range(22))
+    executed = ttc_scene(poses, [car])
+    case = EvaluationCase(case_id="drive", executed_scene=executed, reference_scene=executed)
+    evaluator = TimeToCollisionEvaluator(device="cpu")
+    result = evaluator.evaluate_episode(EpisodeEvaluatorInput(executed_scene=case.executed_scene))
+
+    assert write_debug_images(tmp_path, case, "ttc", evaluator, result)
+    assert write_debug_video(tmp_path, case, "ttc", evaluator, result)
+
+    assert result.diagnostics["time_to_collision"]["track_ids"][-1] == "car"
+    assert (tmp_path / "drive" / "ttc.png").stat().st_size > 0
+    assert (tmp_path / "drive" / "ttc.mp4").stat().st_size > 0
