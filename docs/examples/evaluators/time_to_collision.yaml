@@ -1,0 +1,6 @@
+evaluators:
+  ttc:
+    type: time_to_collision
+    threshold_s: 1.5
+    standstill_mps: 0.5
+    device: auto
