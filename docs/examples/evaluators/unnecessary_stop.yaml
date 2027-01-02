@@ -1,0 +1,11 @@
+evaluators:
+  unnecessary_stop:
+    type: unnecessary_stop
+    standstill_mps: 0.5
+    min_stop_s: 0.5
+    ahead_m: 20.0
+    clear_s: 3.0
+    moved_m: 2.0
+    stop_line_s: 3.0
+    crosswalk_margin_m: 2.0
+    device: auto

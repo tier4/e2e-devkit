@@ -1,0 +1,7 @@
+evaluators:
+  weaving:
+    type: weaving
+    reversal_gap_m: 0.1
+    window_s: 4.0
+    max_reversals: 6
+    max_wobble_m: 0.5

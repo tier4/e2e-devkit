@@ -203,6 +203,30 @@ def lanes_containing(
     )
 
 
+def lane_tangents(lanes: LaneEdges, lane_ids: np.ndarray, xy: np.ndarray) -> np.ndarray:
+    """The unit direction `[N, 2]` of the centreline of lane `lane_ids[i]` (`lane_edges`) at `xy[i]`, turning continuously.
+
+    The directions of consecutive centreline segments are blended linearly from one segment's
+    midpoint to the next (their mean at the vertex between them), so a polyline drawn through a
+    curve gives the curve's tangent, not its chords'. The point's nearest segment of the lane
+    places it. An ID that is not a vehicle lane of the map raises ValueError.
+    """
+    query = float64(xy).reshape(-1, 2)
+    rows = torch.as_tensor(lanes.rows(lane_ids), dtype=torch.long)
+    starts, ends = lanes.center_starts[rows], lanes.center_ends[rows]  # [N, S, 2]
+    segment, along, _ = nearest_segment(query[:, None], starts, ends)
+    segment, along = segment[:, 0], along[:, 0].clamp(0.0, 1.0)
+    # A lane's padding repeats its last segment, whose direction it shares.
+    direction = unit(ends - starts)
+    points = torch.arange(len(query))
+    here = direction[points, segment]
+    before = direction[points, (segment - 1).clamp_min(0)]
+    after = direction[points, (segment + 1).clamp_max(starts.shape[1] - 1)]
+    toward = torch.where((along < 0.5)[:, None], before, after)
+    share = (0.5 - along).abs()[:, None]
+    return unit((1.0 - share) * here + share * toward).numpy()
+
+
 def lanes_near(lanes: LaneEdges, ring: np.ndarray, radius_m: float) -> np.ndarray:
     """Return the IDs `[K]` of the lanes of `lanes` (`lane_edges`) within `radius_m` of the closed ring `ring` `[V, 2]` (a footprint, say).
 
