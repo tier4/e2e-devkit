@@ -5,7 +5,8 @@ A lane (``is_lane``, ``native_lanes``) is a road, highway or road-shoulder lanel
 vehicles. ``lane_geometry`` resamples each lane's bounds by arc length to the caller's point
 count, shared by evaluation, drawing and vector-map planners; ``LINE_TYPES`` is Autoware's
 Lanelet2 bound-type vocabulary. ``lane_successors``, ``lane_neighbors`` and ``lane_outlines``
-are the topology and outlines, shared read-only per map. Coordinates are those of the loaded
+are the topology and outlines, and ``lane_speed_limits`` the posted limits, shared read-only
+per map. Coordinates are those of the loaded
 map's points, the local metres of a Scene's ``MapData.lanelet_map``. No torch, shapely or
 ``map_queries``: the data layer imports this module.
 """
@@ -172,3 +173,21 @@ def lane_outlines(data: MapData) -> tuple[tuple[int, ...], tuple[np.ndarray, ...
     for outline in outlines:
         outline.flags.writeable = False
     return tuple(lane.id for lane in lanes), outlines
+
+
+#: Kilometres per hour in one metre per second: Lanelet2 ``speed_limit`` tags are in km/h.
+KMH_PER_MPS = 3.6
+
+
+@per_map
+def lane_speed_limits(data: MapData) -> tuple[np.ndarray, np.ndarray]:
+    """The lane IDs `[L]`, sorted, and each lane's speed limit `[L]` in m/s from its ``speed_limit`` tag in km/h (Autoware's lanelet attribute), NaN for a lane without one; read once per shared native map (`per_map`), read-only."""
+    lanes = sorted(native_lanes(data.lanelet_map), key=lambda lane: lane.id)
+    ids = np.array([lane.id for lane in lanes], dtype=np.int64)
+    limits = np.array(
+        [float(attribute(lane, "speed_limit", "nan")) / KMH_PER_MPS for lane in lanes],
+        dtype=np.float64,
+    )
+    ids.flags.writeable = False
+    limits.flags.writeable = False
+    return ids, limits
