@@ -4,6 +4,15 @@ What users of the devkit will notice in each release, newest first.
 
 ## Unreleased
 
+- `viz.render.chart` draws charts in the look of the rendered frames: small multiples of lines
+  (`render_line_panels`) and labelled rows of dots against reference lines (`render_dot_rows`).
+- Markers can be a `diamond` or a `triangle-right` and take an edge width. An unknown marker symbol
+  or dash raises instead of drawing a triangle or a dotted line.
+- `t4e2e evaluate` takes `--debug-images` and `--debug-videos`: a time-series graph, and a bird's-eye
+  video, of every scored drive. `EvaluationRunner.evaluate` takes `on_result`, which sees each result
+  with its diagnostics.
+- New episode evaluator `speed_limit`: how far and how long an executed drive was above the lanes'
+  posted speed limits, scored as nuPlan's speed-limit compliance does, with a series per row.
 - `evaluate-scene-open-loop` exits with code 1 when a case failed, as `evaluate` and
   `evaluate-closed-loop` do, and logs which evaluators lost cases. It used to exit 0 without a
   message. The report is written as before, and has a new `evaluator_counts`: how many cases each

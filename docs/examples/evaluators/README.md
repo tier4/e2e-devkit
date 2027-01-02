@@ -23,13 +23,15 @@ need: an option left out takes the value shown here.
 - `yield_crossing`, `margin`, `lane_goal` and `lead_departure` score an executed episode, so
   use `t4e2e evaluate-executed-scenes` for comparisons or `t4e2e evaluate` with
   a tagged reference. Pair `lane_goal` with `margin`.
-- Use [saved-run evaluation](../../evaluation-runs.md) for `road_user_contact`.
+- Use [saved-run evaluation](../../evaluation-runs.md) for `road_user_contact` and
+  `speed_limit`.
   The live open-loop job rejects metrics that require an executed drive.
 
 | Category | Example | What it measures |
 |---|---|---|
 | Simulation | [simulation_health](simulation_health.yaml) | Completed attempts and execution errors, optionally filtered by simulator. |
 | Drive | [road_user_contact](road_user_contact.yaml) | First contacts with tracked road users |
+| Drive | [speed_limit](speed_limit.yaml) | Overspeed above the lanes' posted limits, scored as nuPlan does |
 | Behavior | [arrival](arrival.yaml) | Terminal position and heading agreement |
 | Behavior | [departure](departure.yaml) | Displacement from the anchor |
 | Behavior | [lane_follow](lane_follow.yaml) | Ego box and tyres against the route lanes and their painted lines |

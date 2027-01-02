@@ -348,7 +348,7 @@ to encode the messages or pass the SDK objects to the writer above.
 | Reference window with future traffic participants | `object_avoidance` |
 | Recorded ego future at the decision anchor | `arrival`, `stop_overshoot`, `lane_change`, `prediction_error`, `trajectory_hit`, `proposal_score` |
 | Tagged reference and aligned drive | `margin`, `lane_goal` (with margin), `yield_crossing`, `lead_departure` |
-| Executed drive alone | `road_user_contact` |
+| Executed drive alone | `road_user_contact`, `speed_limit` |
 
 Each evaluator additionally validates its own required fields and coverage. A reference
 for a closed-loop episode does not automatically provide a counterfactual future at
@@ -366,6 +366,14 @@ For multi-model comparisons, [`evaluate-executed-scenes`](closed-loop-scenes.md)
 scores tagged episodes with `score_batch`. The comparison report keeps the
 joint scene verdict, model names, track aliases and dropped observations. Pair `lane_goal` with `margin`. Use `t4e2e evaluate` to score a saved run
 with plan or drive metrics such as `road_user_contact`.
+
+## Debug graphs and videos
+
+`t4e2e evaluate --debug-images` also writes, for every scored case,
+`debug/<case>/<evaluator>.png` (time-series graphs) and `.json` (the metrics and series). Adding
+`--debug-videos` writes `<evaluator>.mp4`, the bird's eye of every row of the executed drive in
+real time; it needs `ffmpeg` and takes far longer than scoring. `speed_limit` draws them; other
+evaluator types write nothing. Case IDs must be usable as directory names.
 
 ## Read metrics.json
 

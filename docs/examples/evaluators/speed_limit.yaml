@@ -1,0 +1,4 @@
+evaluators:
+  speed_limit:
+    type: speed_limit
+    overspeed_mps: 2.23

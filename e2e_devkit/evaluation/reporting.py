@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
 from .evaluators.aggregation import (
@@ -33,6 +33,7 @@ def evaluation_report(
     cases: Iterable[EvaluationCase] | EvaluationRunReader,
     *,
     tag_groups: Sequence[str] = (),
+    on_result: Callable[[EvaluationResult], None] | None = None,
 ) -> EvaluationReport:
     """Build a portable report, retaining only the metric evidence required for reductions."""
     prefixes = tag_prefixes(tag_groups)
@@ -66,6 +67,8 @@ def evaluation_report(
                         logs.get("scene_metadata"), prefixes, case_tags=logs.get("case_tags", ())
                     )
                 rows.append(row)
+            if on_result is not None:
+                on_result(result)
             details = row["evaluators"]
             context = {}
             if "timestamp_ns" in logs:

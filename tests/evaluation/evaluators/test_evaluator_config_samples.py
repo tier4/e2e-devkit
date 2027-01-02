@@ -110,6 +110,7 @@ def test_every_episode_evaluator_says_whether_it_takes_a_device_setting():
     assert {kind for kind in episodes if not evaluator_class(kind).takes_device} == {
         "lead_departure",
         "simulation_health",
+        "speed_limit",
     }
 
 
@@ -121,7 +122,7 @@ def test_example_parameters_build_real_evaluator(path):
         assert evaluator.episode_requirements.simulation_context is not None
         assert evaluator.aggregate([])["completion_rate"] is None
         return
-    if path.stem == "road_user_contact":
+    if path.stem in ("road_user_contact", "speed_limit"):
         assert evaluator.episode_requirements.executed_scene is not None
         assert evaluator.aggregate([]) == {}
         return
